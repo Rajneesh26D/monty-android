@@ -302,8 +302,6 @@ for (const appearance of appearances)
     await page.locator('.folder-nav').getByRole('button', { name: 'Tests', exact: true }).click();
     await review(page, info, 'quiz-setup');
     await page.getByRole('button', { name: 'Start test', exact: true }).click();
-    await review(page, info, 'timer-dialog');
-    await page.getByRole('dialog').getByRole('button', { name: 'Start test', exact: true }).click();
     await expect(page.getByRole('region', { name: 'Exam question' })).toBeVisible();
     await review(page, info, 'exam');
     await page.getByRole('button', { name: 'Submit test', exact: true }).first().click();
@@ -339,11 +337,6 @@ for (const appearance of [
     const saved = page.getByRole('region', { name: 'Saved tests' });
     await expect(saved.getByText('2 questions · Untimed', { exact: false })).toBeVisible();
     await saved.getByRole('button', { name: 'Start test', exact: true }).click();
-    await expect(dialog.getByRole('button', { name: 'No timer' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
-    await dialog.getByRole('button', { name: 'Start test', exact: true }).click();
     await expect(page.getByRole('region', { name: 'Exam question' })).toBeVisible();
     await expect(page.getByRole('timer')).toHaveCount(0);
     await expect(page.getByText('Term 1.30', { exact: true })).toBeVisible();

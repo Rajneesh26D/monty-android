@@ -30,6 +30,12 @@ export function AppearanceSettings() {
             {themeColors
               .filter((color) => mode === 'dark' || !darkOnlyThemes.includes(color))
               .map((color) => {
+                const classicName =
+                  color === 'amoled'
+                    ? 'AMOLED'
+                    : color === 'youtube'
+                      ? 'YouTube'
+                      : color[0].toUpperCase() + color.slice(1);
                 const name = themeLabels[color];
                 const selected = appearance.color === color && appearance.mode === mode;
                 return (
@@ -37,7 +43,7 @@ export function AppearanceSettings() {
                     key={color}
                     data-swatch={color}
                     data-swatch-mode={mode}
-                    aria-label={name + ' ' + mode}
+                    aria-label={classicName + ' ' + mode}
                     aria-pressed={selected}
                     className={selected ? 'selected' : ''}
                     onClick={() => setAppearance({ color, mode })}

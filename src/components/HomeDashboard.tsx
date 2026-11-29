@@ -142,7 +142,7 @@ export function HomeDashboard({
         <button className="category-card article-banner-card" onClick={onArticles}>
           <BookOpen size={22} />
           <div>
-            <strong>Articles & saved words</strong>
+            <strong>Article reading</strong>
             <p className="article-banner-subtitle">Read, discover meanings, save new words.</p>
           </div>
           <ArrowUpRight size={20} />
