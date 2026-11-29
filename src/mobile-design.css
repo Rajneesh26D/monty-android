@@ -95,7 +95,7 @@
   color: var(--text);
   font-size: 13px;
   font-weight: 600;
-  transition: transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1), border-color 0.16s ease, background 0.16s ease;
+  transition: transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1), border-color 0.16s ease;
 }
 
 .theme-options button:hover {
@@ -141,9 +141,11 @@
 }
 
 /* ==========================================================================
-   Android Native Mobile Shell (.native-shell) - Material 3 Expressive Dark UI
+   Android Native Mobile Shell (.native-shell) & Web Shell (.web-shell)
+   Preserves .cbt-exam (ComputerExam) desktop exam layout intact.
    ========================================================================== */
-.native-shell {
+.native-shell,
+.web-shell {
   background: var(--bg);
   color: var(--text);
 }
@@ -152,7 +154,8 @@
   animation: montySlideUp 0.24s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
-.native-shell .app-header {
+.native-shell .app-header,
+.web-shell .app-header {
   background: color-mix(in srgb, var(--nav-bg) 88%, transparent);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
@@ -160,7 +163,8 @@
   padding-inline: 14px;
 }
 
-.native-shell .dashboard-hero {
+.native-shell .dashboard-hero,
+.web-shell .dashboard-hero {
   background: linear-gradient(145deg, var(--surface) 0%, var(--surface-soft) 100%);
   border: 1px solid var(--line);
   border-radius: 24px;
@@ -175,7 +179,8 @@
   margin-bottom: 18px;
 }
 
-.native-shell .dashboard-stat {
+.native-shell .dashboard-stat,
+.web-shell .dashboard-stat {
   border-radius: 18px;
   background: var(--surface);
   border: 1px solid var(--line);
@@ -187,12 +192,18 @@
 .native-shell .folder-card,
 .native-shell .word-card,
 .native-shell .test-card,
-.native-shell .panel {
+.native-shell .panel,
+.web-shell .subject-card,
+.web-shell .category-card,
+.web-shell .folder-card,
+.web-shell .word-card,
+.web-shell .test-card,
+.web-shell .panel {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 20px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
-  transition: transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1), border-color 0.16s ease, background 0.16s ease;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+  transition: transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1), border-color 0.16s ease;
 }
 
 .native-shell .subject-card:active,
