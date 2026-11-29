@@ -505,7 +505,6 @@ test('a newly saved maths quiz starts immediately and accepts an answer', async 
     .locator('.test-card')
     .filter({ has: page.getByRole('heading', { name: 'Number practice', exact: true }) });
   await created.getByRole('button', { name: 'Start test', exact: true }).click();
-  await dialog.getByRole('button', { name: 'Start test', exact: true }).click();
   await page.getByRole('radio', { name: /30$/ }).check();
   await expect(page.getByRole('radio', { name: /30$/ })).toBeChecked();
   await expect(page.getByText('Test paused', { exact: true })).toHaveCount(0);

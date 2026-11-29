@@ -94,6 +94,45 @@ function MontyWorkspace() {
       notify(e instanceof Error ? e.message : 'Could not save the change.');
     }
   }
+  const activeFolder = folderId ? state?.monty?.folders[folderId] : undefined;
+  const studyFolderHandlesBack =
+    !!activeFolder && activeFolder.profile !== 'vocab' && !settings && !articlesOpen;
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    if ((activeFolder?.profile === 'vocab' && !settings && !articlesOpen) || studyFolderHandlesBack) {
+      return;
+    }
+    const h = NativeApp.addListener('backButton', () => {
+      if (navigationDrawer.getSnapshot().open || navigationDrawer.getSnapshot().busy) {
+        navigationDrawer.closeMenu();
+        return;
+      }
+      if (creating) setCreating(false);
+      else if (settings) setSettings(false);
+      else if (articlesOpen) setArticlesOpen(false);
+      else if (activeFolder) {
+        if (activeFolder.parentId) setFolderId(activeFolder.parentId);
+        else setFolderId(null);
+      } else if (area) {
+        if (area === 'maths' || area === 'reading') setSubject(null);
+        setArea(null);
+      } else if (subject) setSubject(null);
+      else void NativeApp.minimizeApp();
+    });
+    return () => {
+      void h.then((x) => x.remove());
+    };
+  }, [
+    creating,
+    settings,
+    articlesOpen,
+    activeFolder?.id,
+    activeFolder?.parentId,
+    activeFolder?.profile,
+    area,
+    subject,
+    studyFolderHandlesBack,
+  ]);
   if (!state || !state.monty)
     return (
       <div className="loading">
@@ -115,31 +154,6 @@ function MontyWorkspace() {
     if (folder?.parentId) setFolderId(folder.parentId);
     else setFolderId(null);
   };
-  const studyFolderHandlesBack = !!folder && folder.profile !== 'vocab' && !settings && !articlesOpen;
-  useEffect(() => {
-    if (!Capacitor.isNativePlatform()) return;
-    if ((folder?.profile === 'vocab' && !settings && !articlesOpen) || studyFolderHandlesBack) {
-      return;
-    }
-    const h = NativeApp.addListener('backButton', () => {
-      if (navigationDrawer.getSnapshot().open || navigationDrawer.getSnapshot().busy) {
-        navigationDrawer.closeMenu();
-        return;
-      }
-      if (creating) setCreating(false);
-      else if (settings) setSettings(false);
-      else if (articlesOpen) setArticlesOpen(false);
-      else if (folder) leaveFolder();
-      else if (area) {
-        if (area === 'maths') setSubject(null);
-        setArea(null);
-      } else if (subject) setSubject(null);
-      else void NativeApp.minimizeApp();
-    });
-    return () => {
-      void h.then((x) => x.remove());
-    };
-  }, [creating, settings, articlesOpen, folder?.id, folder?.parentId, folder?.profile, area, subject, studyFolderHandlesBack]);
   const toastView = toast && (
     <div className="toast" role="alert">
       <span>{toast}</span>
