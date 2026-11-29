@@ -12,6 +12,7 @@ export function useTestSetup() {
     reattempt: boolean;
     count: number;
     saveOnly: boolean;
+    initialMinutes: number;
   } | null>(null);
   const [minutes, setMinutes] = useState(String(DEFAULT_TIMER_MINUTES));
   const [customization, setCustomization] = useState<QuizCustomization>(defaultQuizCustomization);
@@ -42,7 +43,7 @@ export function useTestSetup() {
     resolver.current?.(null);
     setMinutes(String(initialMinutes));
     setCustomization({ ...initial });
-    setRequest({ name, reattempt, count, saveOnly });
+    setRequest({ name, reattempt, count, saveOnly, initialMinutes });
     return new Promise((resolve) => {
       resolver.current = resolve;
     });
@@ -88,7 +89,11 @@ export function useTestSetup() {
                 : 'Set your test timer'}
           </h2>
           <p className="muted timer-test-name">{request.name}</p>
-          <p>Start with 15 minutes, or choose the time you need.</p>
+          <p>
+            {request.initialMinutes === 0
+              ? 'Untimed by default, or choose a time limit.'
+              : `Default is ${request.initialMinutes} minutes, or choose the time you need.`}
+          </p>
           <div className="timer-presets" aria-label="Suggested durations">
             {[5, 15, 30, 60, 0].map((value) => (
               <button

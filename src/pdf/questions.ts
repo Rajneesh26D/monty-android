@@ -21,7 +21,9 @@ export class QuestionParser {
       .filter((i) => i.y > 25 && i.y < page.height - 25)
       .map((i) => ({ ...i, text: i.text.normalize('NFKC') }));
     const marker = items.find((i) =>
-      /^(?:answers?(?:\s*key)?|solutions?|उत्तर\s*कुंजी)$/i.test(i.text.trim()),
+      /^(?:answers?(?:\s*(?:key|sheet))?|key|solutions?|hints?\s*(?:&|and)?\s*solutions?|उत्तर\s*कुंजी)$/i.test(
+        i.text.trim(),
+      ),
     );
     const keyY = marker?.y ?? (this.answerPage ? 0 : Infinity);
     const columns = (source: TextItem[]) => {
@@ -70,7 +72,9 @@ export class QuestionParser {
           index(choice[1] || choice[2]) === already &&
           already < 8 &&
           (!head || delimiter(line) === delimiter(firstChoice || ''));
-        if (head && !numericChoice && (!last || Number(head[1]) > last.number)) {
+        const sectionRestart =
+          !!last && Number(head?.[1]) === 1 && this.choices(last).length >= 2;
+        if (head && !numericChoice && (!last || Number(head[1]) > last.number || sectionRestart)) {
           this.awaitingQuestion = false;
           this.rows.push({
             direction: this.direction,
@@ -94,10 +98,20 @@ export class QuestionParser {
           if (answer) {
             this.activeKey = Number(answer[1]);
             this.key(this.activeKey, answer[2]);
-          } else if (this.activeKey && !/^(?:answers?|solutions?)$/i.test(line)) {
-            const stored = this.explanations.get(this.activeKey) || [];
-            stored.push(line);
-            this.explanations.set(this.activeKey, stored);
+          } else {
+            const gridMatches = [
+              ...line.matchAll(/\b(\d{1,4})\s*[.):\-–]\s*\(?([A-Ha-h1-8])\)?(?=\s|$|[,;])/g),
+            ];
+            if (gridMatches.length) {
+              for (const m of gridMatches) {
+                this.activeKey = Number(m[1]);
+                this.key(this.activeKey, m[2]);
+              }
+            } else if (this.activeKey && !/^(?:answers?|solutions?)$/i.test(line)) {
+              const stored = this.explanations.get(this.activeKey) || [];
+              stored.push(line);
+              this.explanations.set(this.activeKey, stored);
+            }
           }
         }
     }

@@ -33,11 +33,25 @@ function read(): Appearance {
   }
   return defaultAppearance;
 }
+const systemBarColors: Record<string, string> = {
+  'dark:amoled': '#000000',
+  'dark:black': '#090909',
+  'dark:youtube': '#0f0f0f',
+  'dark:red': '#171115',
+  'dark:violet': '#0b0d17',
+  'dark:yellow': '#0b0d17',
+  'dark:pink': '#0b0d17',
+  'dark:teal': '#0b0d17',
+  'light:red': '#f9f2f3',
+};
 function apply() {
   document.documentElement.dataset.mode = current.mode;
   document.documentElement.dataset.theme = current.color;
   document.documentElement.style.colorScheme = current.mode;
-  setSystemAppearance(current.mode === 'dark' ? '#000000' : '#eef0f7', current.mode === 'light');
+  const barColor =
+    systemBarColors[`${current.mode}:${current.color}`] ??
+    (current.mode === 'dark' ? '#0b0d17' : '#eef0f7');
+  setSystemAppearance(barColor, current.mode === 'light');
 }
 export function initializeAppearance() {
   current = read();

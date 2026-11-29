@@ -24,6 +24,8 @@ const tidy = (s: string) =>
     .replace(/\(\s+/g, '(')
     .trim();
 const noise = /aman\s*sir\s*english|SYN\s*\/\s*ANT\s*LECTURE/i;
+const devanagariCombining = /^[\u0300-\u036f\u0900-\u0903\u093a-\u094f\u0951-\u0957\u0962-\u0963]/;
+const hasDevanagari = /[\u0900-\u097f]/;
 export function positionedLines(items: TextItem[]) {
   const groups: { y: number; items: TextItem[] }[] = [];
   for (const it of [...items].sort((a, b) => a.y - b.y || a.x - b.x)) {
@@ -42,8 +44,15 @@ export function positionedLines(items: TextItem[]) {
         end = 0;
       for (const it of g.items.sort((a, b) => a.x - b.x)) {
         const gap = it.x - end;
+        const devanagariJoin =
+          devanagariCombining.test(it.text) ||
+          result.endsWith('\u094d') ||
+          (hasDevanagari.test(result.slice(-2)) &&
+            hasDevanagari.test(it.text.slice(0, 2)) &&
+            gap <= Math.max(1.8, it.height * 0.22));
         if (
           result &&
+          !devanagariJoin &&
           gap > Math.max(0.8, it.height * 0.09) &&
           !/\s$/.test(result) &&
           !/^[\s,.;:)]/.test(it.text)
@@ -61,12 +70,21 @@ export function linesOf(items: TextItem[]): string[] {
 }
 export function splitMeaning(text: string): { meaningEn: string; meaningHi: string } {
   const hindi: string[] = [];
-  const meaningEn = tidy(
+  let meaningEn = tidy(
     text.replace(/\(([^)]*[\u0900-\u097f][^)]*)\)/g, (_m, hi: string) => {
       hindi.push(tidy(hi));
       return ' ';
     }),
   );
+  if (!hindi.length && hasDevanagari.test(meaningEn)) {
+    meaningEn = tidy(
+      meaningEn.replace(/[\u0900-\u097f][\u0900-\u097f\s,;–—\-()[\]\/]*/g, (hi: string) => {
+        const cleaned = tidy(hi.replace(/^[\s–—\-]+|[\s–—\-]+$/g, ''));
+        if (cleaned) hindi.push(cleaned);
+        return ' ';
+      }),
+    );
+  }
   return { meaningEn, meaningHi: hindi.join('; ') };
 }
 const label =

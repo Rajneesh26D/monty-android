@@ -6,6 +6,9 @@ import { StudyNavigator } from './StudyNavigator';
 import { PdfCard } from './PdfCard';
 import { StudyContent } from './StudyContent';
 import { useEffect, useRef, useState } from 'react';
+import { App as NativeApp } from '@capacitor/app';
+import { Capacitor } from '@capacitor/core';
+import { useWorkspaceNavigation } from './WorkspaceNavigation';
 import {
   Plus,
   FileText,
@@ -58,6 +61,7 @@ export function StudyFolder({
 }) {
   const { chooseSetup, timerDialog } = useTestSetup();
   const { openPdf, pdfViewer } = usePdfViewer(notify);
+  const navigationDrawer = useWorkspaceNavigation();
   const [customization, setCustomization] = useState<QuizCustomization>(defaultQuizCustomization);
   const [questionSelection, setQuestionSelection] = useState('');
   const [tab, setTab] = useState<Tab>('practice'),
@@ -170,21 +174,49 @@ export function StudyFolder({
     });
   async function start(t: Exam) {
     const sourceBank = await readBank(t.bankId);
-    const setup = await chooseSetup(
-      t.name,
-      !!t.latest,
-      1,
-      t.customization,
-      false,
-      t.durationMinutes ?? 15,
-    );
-    if (setup === null) return;
-    await patchTest(t.id, (test) => startExam(test, setup.minutes, setup, sourceBank));
+    let minutes = t.durationMinutes ?? 15;
+    let nextCustomization = t.customization ?? defaultQuizCustomization;
+    if (t.latest || t.durationMinutes == null) {
+      const setup = await chooseSetup(
+        t.name,
+        !!t.latest,
+        1,
+        t.customization,
+        false,
+        t.durationMinutes ?? 15,
+      );
+      if (setup === null) return;
+      minutes = setup.minutes;
+      nextCustomization = setup;
+    }
+    await patchTest(t.id, (test) => startExam(test, minutes, nextCustomization, sourceBank));
     setActiveId(t.id);
     setResultId(null);
     setSelectedPdf(null);
     setAnalysis(false);
   }
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    const h = NativeApp.addListener('backButton', () => {
+      if (navigationDrawer.getSnapshot().open || navigationDrawer.getSnapshot().busy) {
+        navigationDrawer.closeMenu();
+        return;
+      }
+      if (review) setReview(null);
+      else if (activeId) {
+        setActiveId(null);
+        setTab('quiz');
+      } else if (analysis) setAnalysis(false);
+      else if (resultId) setResultId(null);
+      else if (selectedPdf) setSelectedPdf(null);
+      else if (mathSaved) setMathSaved(false);
+      else if (tab !== 'practice') setTab('practice');
+      else onBack();
+    });
+    return () => {
+      void h.then((x) => x.remove());
+    };
+  }, [review, activeId, analysis, resultId, selectedPdf, mathSaved, tab, onBack]);
   async function run(file?: File, id?: string) {
     if (controller.current) return;
     controller.current = new AbortController();
@@ -419,6 +451,7 @@ export function StudyFolder({
                 setResultId(t.id);
                 setActiveId(null);
                 setSelectedPdf(null);
+                setAnalysisIndex(0);
                 setAnalysis(true);
               }}
             >
@@ -502,7 +535,13 @@ export function StudyFolder({
           </p>
           <p>Time taken: {time(result.latest.elapsedMs)}</p>
         </div>
-        <button className="primary full" onClick={() => setAnalysis(true)}>
+        <button
+          className="primary full"
+          onClick={() => {
+            setAnalysisIndex(0);
+            setAnalysis(true);
+          }}
+        >
           Analyse answers
         </button>
         <button className="secondary full" onClick={() => void act(() => start(result))}>
@@ -531,8 +570,8 @@ export function StudyFolder({
       {timerDialog}
       {pdfViewer}
       <div className="folder-toolbar">
-        <button className="back-button" onClick={onBack}>
-          <ArrowLeft size={17} /> Folders
+        <button className="back-button" onClick={mathSaved ? () => setMathSaved(false) : onBack}>
+          <ArrowLeft size={17} /> {mathSaved ? 'Back' : 'Folders'}
         </button>
         <span className="eyebrow">{folder.name}</span>
       </div>
@@ -608,7 +647,7 @@ export function StudyFolder({
                               <Bookmark size={21} fill={saved ? 'currentColor' : 'none'} />
                             </button>
                           </div>
-                          <StudyContent item={item} />
+                          <StudyContent item={item} sourceDocumentId={selected.id} />
                         </article>
                       );
                     })}

@@ -94,9 +94,11 @@ export async function recoverMaths(
         new RegExp(`(?:^|\\n|\\s)(?:Q(?:uestion)?[. :]*\\s*)?${number}[.):]`, 'i').test(page.text),
     );
     if (targets.size && !pageTargets.length) continue;
+    const hasQuestionsOnPage = /^\s*(?:Q(?:uestion)?\s*[.:]?\s*)?\d{1,4}[.)]/m.test(page.text);
     if (
       !targets.size &&
-      ((!page.text.trim() && !page.hasVisualContent) || /answer\s*key/i.test(page.text))
+      ((!page.text.trim() && !page.hasVisualContent) ||
+        (/answer\s*key/i.test(page.text) && !hasQuestionsOnPage))
     )
       continue;
     const group: PageData[] = [];
@@ -141,16 +143,24 @@ export async function recoverMaths(
             wanted.every((number) => fragments.some((f) => f.number === number))
           ) {
             const ids = [...new Set(fragments.map((f) => f.page))];
-            selectedPages = ids.map((number) => {
-              const rows = fragments.filter((f) => f.page === number);
-              return {
-                number,
-                text: [
-                  ...[...new Set(rows.map((f) => f.context))].filter(Boolean),
-                  ...rows.map((f) => f.text),
-                ].join('\n\n'),
-              };
-            });
+            selectedPages = await Promise.all(
+              ids.map(async (number) => {
+                const rows = fragments.filter((f) => f.page === number);
+                const sourcePage = group.find((p) => p.number === number) ?? (await pageAt(number));
+                const needsImage =
+                  sourcePage.text.trim().length < 50 ||
+                  sourcePage.hasVisualContent ||
+                  /[\uFFFD\uE000-\uF8FF]/.test(sourcePage.text);
+                return {
+                  number,
+                  text: [
+                    ...[...new Set(rows.map((f) => f.context))].filter(Boolean),
+                    ...rows.map((f) => f.text),
+                  ].join('\n\n'),
+                  ...(needsImage ? { image: await pdf.image(number) } : {}),
+                };
+              }),
+            );
           }
           selectedPages ??= await sourcePages();
           const result = await extractMaths(

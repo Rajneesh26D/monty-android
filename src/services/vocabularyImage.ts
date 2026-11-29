@@ -2,7 +2,7 @@ import type { SourceRef } from '../../shared/types';
 import type { Bounds } from '../pdf/graphics';
 import { positionedLines, type PageData } from '../pdf/parser';
 import { openPdf } from '../pdf/reader';
-import { readJob, readPdf, saveJob } from '../storage/repository';
+import { readAttachment, readJob, readPdf, saveJob } from '../storage/repository';
 
 function illustration(page: PageData, images: Bounds[], word: string): Bounds | undefined {
   const wordKey = word.normalize('NFKC').toLowerCase().replace(/[’`]/g, "'");
@@ -22,7 +22,13 @@ function illustration(page: PageData, images: Bounds[], word: string): Bounds | 
   const standalone = page.items.find(
     (item) => item.text.normalize('NFKC').trim().toLowerCase() === wordKey,
   );
-  const location = anchor ?? standalone;
+  const phraseMatch =
+    !anchor && !standalone
+      ? positionedLines(page.items).find((line) =>
+          line.text.normalize('NFKC').replace(/[’`]/g, "'").toLowerCase().includes(wordKey),
+        )
+      : undefined;
+  const location = anchor ?? standalone ?? phraseMatch;
   if (!location) return;
   const after = headings.find((head) => head.y > location.y + 5)?.y ?? page.height;
   const available = images.flatMap(([x, y, x2, y2]) => {
@@ -60,9 +66,10 @@ async function drain() {
   try {
     while (pending.length) {
       const id = pending[0].source.documentId;
-      const pdf = await readPdf(id)
-        .then(openPdf)
-        .catch(() => undefined);
+      const bytes = (await readPdf(id)) ?? (await readAttachment(id));
+      const pdf = bytes
+        ? await openPdf(bytes).catch(() => undefined)
+        : undefined;
       try {
         for (let i = 0; i < pending.length;) {
           const job = pending[i];

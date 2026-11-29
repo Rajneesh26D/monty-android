@@ -103,7 +103,9 @@ export function WorkspaceNav({
         event.preventDefault();
         navigation.closeMenu();
       }}
-      onClose={navigation.closeMenu}
+      onClose={() => {
+        if (navigation.open) navigation.closeMenu();
+      }}
       onClick={(event) => {
         if (event.target === event.currentTarget) navigation.closeMenu();
       }}

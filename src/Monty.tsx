@@ -1,6 +1,11 @@
 import { ArticleReading } from './components/ArticleReading';
-import { WorkspaceNavigationProvider, NavigationError } from './components/WorkspaceNavigation';
+import {
+  WorkspaceNavigationProvider,
+  NavigationError,
+  useWorkspaceNavigation,
+} from './components/WorkspaceNavigation';
 import { useState, useEffect } from 'react';
+import { App as NativeApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { AppHeader } from './components/AppHeader';
 import { WorkspaceNav } from './components/WorkspaceNav';
@@ -48,6 +53,7 @@ export default function Monty() {
 function MontyWorkspace() {
   const store = useStore(),
     { state, commit, current, error } = store;
+  const navigationDrawer = useWorkspaceNavigation();
   const [articlesOpen, setArticlesOpen] = useState(false);
   const [subject, setSubject] = useState<'english' | 'maths' | null>(null),
     [area, setArea] = useState<Area | null>(null),
@@ -109,6 +115,31 @@ function MontyWorkspace() {
     if (folder?.parentId) setFolderId(folder.parentId);
     else setFolderId(null);
   };
+  const studyFolderHandlesBack = !!folder && folder.profile !== 'vocab' && !settings && !articlesOpen;
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    if ((folder?.profile === 'vocab' && !settings && !articlesOpen) || studyFolderHandlesBack) {
+      return;
+    }
+    const h = NativeApp.addListener('backButton', () => {
+      if (navigationDrawer.getSnapshot().open || navigationDrawer.getSnapshot().busy) {
+        navigationDrawer.closeMenu();
+        return;
+      }
+      if (creating) setCreating(false);
+      else if (settings) setSettings(false);
+      else if (articlesOpen) setArticlesOpen(false);
+      else if (folder) leaveFolder();
+      else if (area) {
+        if (area === 'maths') setSubject(null);
+        setArea(null);
+      } else if (subject) setSubject(null);
+      else void NativeApp.minimizeApp();
+    });
+    return () => {
+      void h.then((x) => x.remove());
+    };
+  }, [creating, settings, articlesOpen, folder?.id, folder?.parentId, folder?.profile, area, subject, studyFolderHandlesBack]);
   const toastView = toast && (
     <div className="toast" role="alert">
       <span>{toast}</span>
@@ -369,7 +400,9 @@ function MontyWorkspace() {
       folderId={folderId}
       settings={settings}
       home={!subject && !settings}
-      nativeBackHandled={folder?.profile === 'vocab' && !settings}
+      nativeBackHandled={
+        (folder?.profile === 'vocab' && !settings && !articlesOpen) || studyFolderHandlesBack
+      }
       onArticles={() => setArticlesOpen(true)}
       onHome={goHome}
       onArea={goArea}
@@ -435,6 +468,7 @@ function MontyWorkspace() {
             }}
             onArticles={() => setArticlesOpen(true)}
             onMaths={() => goArea('maths')}
+            onReading={() => goArea('reading')}
             onFolder={goFolder}
           />
         ) : !area ? (
@@ -461,19 +495,30 @@ function MontyWorkspace() {
         ) : (
           <>
             {!folder && (
-              <div className="page-heading">
-                <h1>{labels[area]}</h1>
+              <>
                 <button
-                  className="primary"
+                  className="back-button"
                   onClick={() => {
-                    setFolderName('');
-                    setProfile(area === 'maths' ? 'maths' : 'auto');
-                    setCreating(true);
+                    if (area === 'maths' || area === 'reading') setSubject(null);
+                    setArea(null);
                   }}
                 >
-                  <Plus size={17} /> New folder
+                  <ArrowLeft size={17} /> {area === 'maths' || area === 'reading' ? 'Home' : 'English'}
                 </button>
-              </div>
+                <div className="page-heading">
+                  <h1>{labels[area]}</h1>
+                  <button
+                    className="primary"
+                    onClick={() => {
+                      setFolderName('');
+                      setProfile(area === 'maths' ? 'maths' : 'auto');
+                      setCreating(true);
+                    }}
+                  >
+                    <Plus size={17} /> New folder
+                  </button>
+                </div>
+              </>
             )}
             {!folder && folderCards}
             {!folder && !children.length && (

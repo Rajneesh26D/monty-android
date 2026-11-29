@@ -20,6 +20,7 @@ interface Env {
   GEMINI_API_KEY?: string;
   INFERX_API_KEY?: string;
   MONTY_GATEWAY_ORIGIN?: string;
+  OWNER_AUTH_TOKEN?: string;
 }
 type Assets = Record<string, { type: string; data: string }>;
 const json = (body: unknown, status = 200, extra: Record<string, string> = {}) =>
@@ -76,7 +77,7 @@ export function createWorker(assets: Assets) {
             { error: 'Online storage is temporarily unavailable. Your phone copy is safe.' },
             503,
           );
-        if (!(await authorizeDevice(request, env.BUCKET)))
+        if (!(await authorizeDevice(request, env.BUCKET, env.OWNER_AUTH_TOKEN)))
           return json(
             { error: 'This device connection expired or was revoked. Connect again in Settings.' },
             401,

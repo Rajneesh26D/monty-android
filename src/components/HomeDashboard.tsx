@@ -15,12 +15,14 @@ export function HomeDashboard({
   state,
   onEnglish,
   onMaths,
+  onReading,
   onArticles,
   onFolder,
 }: {
   state: State;
   onEnglish: () => void;
   onMaths: () => void;
+  onReading?: () => void;
   onArticles?: () => void;
   onFolder: (folder: StudyFolder) => void;
 }) {
@@ -105,9 +107,9 @@ export function HomeDashboard({
             <BookOpen size={29} />
           </span>
           <span>
-            <small>WORDS & IDEAS</small>
+            <small>WORDS & GRAMMAR</small>
             <strong>English</strong>
-            <p>Grammar, vocabulary & reading</p>
+            <p>Grammar, vocabulary & idioms</p>
           </span>
           <ArrowUpRight className="subject-arrow" size={23} />
         </button>
@@ -122,19 +124,26 @@ export function HomeDashboard({
           </span>
           <ArrowUpRight className="subject-arrow" size={23} />
         </button>
+        {onReading && (
+          <button className="subject-card reading" onClick={onReading}>
+            <span className="subject-symbol">
+              <FileText size={29} />
+            </span>
+            <span>
+              <small>COMPREHENSION</small>
+              <strong>Reading</strong>
+              <p>PQRS, RS, cloze test & RC</p>
+            </span>
+            <ArrowUpRight className="subject-arrow" size={23} />
+          </button>
+        )}
       </div>
       {onArticles && (
-        <button
-          className="category-card"
-          style={{ width: '100%', marginTop: 16, textAlign: 'left' }}
-          onClick={onArticles}
-        >
-          <BookOpen size={23} />
+        <button className="category-card article-banner-card" onClick={onArticles}>
+          <BookOpen size={22} />
           <div>
-            <strong>Article reading</strong>
-            <p style={{ margin: '4px 0 0', fontSize: 13 }}>
-              Read, discover meanings, save new words.
-            </p>
+            <strong>Articles & saved words</strong>
+            <p className="article-banner-subtitle">Read, discover meanings, save new words.</p>
           </div>
           <ArrowUpRight size={20} />
         </button>

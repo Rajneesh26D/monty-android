@@ -2,7 +2,7 @@ import { freshClock, clockElapsed } from '../../shared/monty';
 import { type Answers, type Entry, type QuizTest, type Result, uid } from '../../shared/types';
 import { canQuiz, normalize } from './vocabulary';
 export { shuffle } from './quizOrder';
-import { createAttemptOrder } from './quizOrder';
+import { createAttemptOrder, shuffle } from './quizOrder';
 import { defaultQuizCustomization, type QuizCustomization } from '../../shared/quiz-customization';
 export function quizPool(entries: Entry[]): Entry[] {
   const seen = new Set<string>();
@@ -31,6 +31,8 @@ export function createTest(
   if (!Number.isInteger(count) || count < 0) throw new Error('Enter a whole number of questions.');
   if (!pool.length)
     throw new Error('No words with valid synonym and antonym options. Complete an import first.');
+  const orderedPool =
+    customization.shuffleQuestions && count > 0 && count < pool.length ? shuffle(pool) : pool;
   return {
     id: uid(),
     name,
@@ -41,7 +43,7 @@ export function createTest(
       shuffleQuestions: customization.shuffleQuestions,
       shuffleOptions: customization.shuffleOptions,
     },
-    questions: selectQuestions(pool, count).map((e) => ({
+    questions: selectQuestions(orderedPool, count).map((e) => ({
       id: uid(),
       entry: structuredClone(e),
       options: [

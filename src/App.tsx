@@ -133,12 +133,12 @@ export default function App({
         setTab('results');
       } else if (resultId) setResultId(null);
       else if (tab !== 'library') setTab('library');
-      else void NativeApp.minimizeApp();
+      else onBack();
     });
     return () => {
       void h.then((x) => x.remove());
     };
-  }, [tab, activeId, analysisId, resultId, editing]);
+  }, [tab, activeId, analysisId, resultId, editing, onBack]);
   const repairing = useRef(false);
   useEffect(() => {
     if (!state || repairing.current) return;
@@ -221,16 +221,22 @@ export default function App({
     setSelected((ids) => ids.filter((x) => x !== id));
   }
   async function begin(test: QuizTest) {
-    const setup = await chooseSetup(
-      test.name,
-      !!test.latest,
-      1,
-      test.customization,
-      false,
-      test.durationMinutes ?? 15,
-    );
-    if (setup === null) return;
-    const started = startAttempt(test, setup.minutes, setup);
+    let minutes = test.durationMinutes ?? 15;
+    let nextCustomization = test.customization ?? defaultQuizCustomization;
+    if (test.latest || test.durationMinutes == null) {
+      const setup = await chooseSetup(
+        test.name,
+        !!test.latest,
+        1,
+        test.customization,
+        false,
+        test.durationMinutes ?? 15,
+      );
+      if (setup === null) return;
+      minutes = setup.minutes;
+      nextCustomization = setup;
+    }
+    const started = startAttempt(test, minutes, nextCustomization);
     await commit((s) => ({ ...s, tests: s.tests.map((t) => (t.id === test.id ? started : t)) }));
     setActiveId(test.id);
     setAnalysisId(null);
@@ -241,18 +247,16 @@ export default function App({
     const s = current(),
       docs = s.documents.filter((d) => selected.includes(d.id));
     const ids = bookmarkSource ? s.bookmarks : docs.flatMap((d) => d.entryIds);
-    const entries = ids.map((id) => s.entries[id]).filter(Boolean);
+    const entries = ids.map((id) => s.entries[id]).filter((e): e is Entry => !!e && canQuiz(e));
     if (!bookmarkSource && !docs.length) throw new Error('Select at least one PDF.');
     const source = bookmarkSource ? 'bookmarks' : docs.length > 1 ? 'combined' : 'pdf';
     const name = bookmarkSource
-      ? `Bookmarks · ${entries.filter(canQuiz).length} words`
+      ? `Bookmarks · ${entries.length} words`
       : docs.length > 1
         ? `Combined · ${docs.length} PDFs`
         : docs[0].name;
     const pool = entries;
     const numbers = parseQuestionSelection(questionSelection, pool.length);
-    if (numbers.some((n) => !canQuiz(pool[n - 1])))
-      throw new Error('Some selected words are not ready for a quiz. Complete their import first.');
     const setup = await chooseSetup(name, false, 1, customization, true);
     if (setup === null) return;
     const test = createTest(
@@ -356,7 +360,7 @@ export default function App({
   const selectedDocs = state.documents.filter((d) => selected.includes(d.id));
   const available = (bookmarkSource ? state.bookmarks : selectedDocs.flatMap((d) => d.entryIds))
     .map((id) => state.entries[id])
-    .filter(Boolean);
+    .filter((e): e is Entry => !!e && canQuiz(e));
   let validSelection = false;
   try {
     validSelection = parseQuestionSelection(questionSelection, available.length).length > 0;
@@ -769,7 +773,12 @@ export default function App({
                     .includes(query.toLowerCase()),
               );
               if (learnOrder)
-                words.sort((a, b) => learnOrder.indexOf(a.id) - learnOrder.indexOf(b.id));
+                words.sort((a, b) => {
+                  const ia = learnOrder.indexOf(a.id);
+                  const ib = learnOrder.indexOf(b.id);
+                  return (ia === -1 ? Number.MAX_SAFE_INTEGER : ia) -
+                    (ib === -1 ? Number.MAX_SAFE_INTEGER : ib);
+                });
               return (
                 <>
                   <div className="page-heading">

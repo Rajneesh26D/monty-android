@@ -239,22 +239,12 @@ SOFTWARE.
 
 
 ========================================
-@napi-rs/canvas-linux-x64-gnu 0.1.100
+@napi-rs/canvas-win32-x64-msvc 0.1.100
 License: MIT
 
 
 ========================================
-@napi-rs/canvas-linux-x64-musl 0.1.100
-License: MIT
-
-
-========================================
-@rollup/rollup-linux-x64-gnu 4.44.0
-License: MIT
-
-
-========================================
-@rollup/rollup-linux-x64-musl 4.44.0
+@rollup/rollup-win32-x64-msvc 4.44.0
 License: MIT
 
 

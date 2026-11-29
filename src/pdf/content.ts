@@ -206,7 +206,9 @@ export class MathsParser {
   private partKeys = new Map<number, Map<string, string>>();
   private problems: string[] = [];
   add(page: PageData) {
-    const marker = page.items.find((i) => /answer\s*key|उत्तर\s*कुंजी/i.test(i.text));
+    const marker = page.items.find((i) =>
+      /answer\s*(?:key|sheet)|hints?\s*(?:&|and)?\s*solutions?|उत्तर\s*कुंजी/i.test(i.text),
+    );
     const keyY = marker?.y ?? Infinity;
     if (marker) {
       const data = page.items.filter(
@@ -305,7 +307,10 @@ export class MathsParser {
         );
         const number = head ? Number(head[1]) : 0,
           last = this.rows.at(-1);
-        if (head && (!last ? number === 1 : number === last.number + 1))
+        if (
+          head &&
+          (!last ? number >= 1 : number > last.number && number <= last.number + 10)
+        )
           this.rows.push({
             number,
             lines: head[2] || head[3] ? [head[2] || head[3]] : [],

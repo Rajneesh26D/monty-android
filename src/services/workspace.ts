@@ -263,8 +263,7 @@ async function processPractice(
       if (
         !useWorked &&
         !bank.questions.length &&
-        !sourceQuestions.hasChoices() &&
-        !math.sourceAnswers().length
+        (!bank.warnings.length || (!sourceQuestions.hasChoices() && !math.sourceAnswers().length))
       )
         bank = await generalBank(pages, folder.area, bankId, id, pdf, progress, signal);
       else if (bank.warnings.length)
@@ -337,8 +336,9 @@ async function processPractice(
           pages.some((p) => /idioms?\s*lecture|proverbs?/i.test(p.text))) &&
         pages.every(
           (p) =>
-            !p.hasVisualContent &&
-            (p.text.trim().length <= 30 || phrases.study.some((item) => item.page === p.number)),
+            p.text.trim().length <= 30 ||
+            phrases.study.some((item) => item.page === p.number) ||
+            p.hasVisualContent,
         )
       )
         bank = phrases;

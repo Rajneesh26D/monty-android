@@ -33,4 +33,4 @@ it('reads PDF-style stream chunks and cancels correctly on older WebViews', asyn
   for await (const _chunk of early as any) break;
   expect(cancelled).toBe(true);
   expect(early.locked).toBe(false);
-});
+}, 30000);

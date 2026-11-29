@@ -17,9 +17,18 @@ interface Device {
 
 // Dispatch still authenticates the private Site. Only the server-side gateway
 // holds service access; a paired phone receives a narrower, revocable token.
-export async function authorizeDevice(request: Request, bucket: R2Bucket) {
+export async function authorizeDevice(
+  request: Request,
+  bucket: R2Bucket,
+  ownerAuthToken?: string,
+) {
   const token = request.headers.get('X-Monty-Device-Token');
-  if (token === null) return true; // Browser access already passed private Sites authentication.
+  if (token === null) {
+    if (!ownerAuthToken) return true; // Private Sites upstream auth handles browser access.
+    const bearer = request.headers.get('Authorization')?.replace(/^Bearer\s+/i, '');
+    const headerToken = request.headers.get('X-Monty-Owner-Token') || bearer;
+    return headerToken === ownerAuthToken;
+  }
   if (!/^[a-f0-9]{64}$/.test(token)) return false;
   const stored = await bucket.get('owner/devices/' + (await deviceHash(token)));
   if (!stored) return false;

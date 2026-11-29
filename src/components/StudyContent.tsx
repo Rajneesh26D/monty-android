@@ -1,12 +1,29 @@
+import { useRef } from 'react';
 import { RichText } from './RichText';
+import { VocabularyImage } from './VocabularyImage';
 import type { StudyItem } from '../../shared/monty';
-export function StudyContent({ item }: { item: StudyItem }) {
+export function StudyContent({
+  item,
+  sourceDocumentId,
+}: {
+  item: StudyItem;
+  sourceDocumentId?: string;
+}) {
+  const card = useRef<HTMLDivElement>(null);
   return (
-    <>
+    <div ref={card}>
       <h3>Meaning / study content</h3>
       <p>
         <RichText text={item.text} />
       </p>
+      {sourceDocumentId && (
+        <VocabularyImage
+          word={item.title}
+          sources={[{ documentId: sourceDocumentId, page: item.page }]}
+          card={card}
+          sourceDocumentId={sourceDocumentId}
+        />
+      )}
       {item.hindi && (
         <p className="hindi" lang="hi">
           {item.hindi}
@@ -45,6 +62,6 @@ export function StudyContent({ item }: { item: StudyItem }) {
         </div>
       )}
       <small>Source page {item.page}</small>
-    </>
+    </div>
   );
 }
