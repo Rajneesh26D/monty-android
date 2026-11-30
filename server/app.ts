@@ -209,7 +209,65 @@ export function createWorker(assets: Assets) {
             return json({ ok: true });
           }
         }
+        if (path === '/api/agents') {
+          const loadRetired = async (): Promise<string[]> => {
+            const obj = await env.BUCKET.get('owner/ai-settings.json');
+            if (!obj) return [];
+            const data = (await obj.json()) as { retired?: unknown };
+            return Array.isArray(data?.retired) ? data.retired.filter((x): x is string => typeof x === 'string') : [];
+          };
+          if (request.method === 'GET') {
+            const retired = await loadRetired();
+            return json({
+              agents: [
+                {
+                  id: 'gemini',
+                  name: 'Cloud Gemini (Worker Secret)',
+                  configured: !!env.GEMINI_API_KEY,
+                  retired: retired.includes('gemini'),
+                  costLabel: 'Free tier / Server key',
+                  models: ['gemini-flash-latest'],
+                },
+                {
+                  id: 'inferx',
+                  name: 'Cloud InferX DeepSeek (Worker Secret)',
+                  configured: !!env.INFERX_API_KEY,
+                  retired: retired.includes('inferx'),
+                  costLabel: 'Free tier / Server key',
+                  models: ['deepseek-v4.1-flash-1017-basic'],
+                },
+                {
+                  id: 'openrouter',
+                  name: 'Cloud OpenRouter Free Pool (Worker Secret)',
+                  configured: !!env.OPENROUTER_API_KEY,
+                  retired: retired.includes('openrouter'),
+                  costLabel: '$0 OpenRouter :free pool',
+                  models: PRIORITY,
+                },
+              ],
+            });
+          }
+          if (request.method === 'PUT') {
+            const body = (await request.json()) as { retired?: unknown };
+            const retired = Array.isArray(body?.retired)
+              ? body.retired.filter((x): x is 'gemini' | 'inferx' | 'openrouter' =>
+                  x === 'gemini' || x === 'inferx' || x === 'openrouter',
+                )
+              : [];
+            await env.BUCKET.put('owner/ai-settings.json', JSON.stringify({ retired }), {
+              httpMetadata: { contentType: 'application/json' },
+            });
+            return json({ ok: true, retired });
+          }
+        }
         if (path === '/api/extract' && request.method === 'POST') {
+          const settingsObj = await env.BUCKET.get('owner/ai-settings.json');
+          const retiredCloud: string[] = settingsObj
+            ? (((await settingsObj.json()) as { retired?: string[] })?.retired ?? [])
+            : [];
+          const geminiKey = retiredCloud.includes('gemini') ? undefined : env.GEMINI_API_KEY;
+          const inferxKey = retiredCloud.includes('inferx') ? undefined : env.INFERX_API_KEY;
+          const openrouterKey = retiredCloud.includes('openrouter') ? undefined : env.OPENROUTER_API_KEY;
           const text = await request.text();
           if (text.length > 8000000) return json({ error: 'Processing chunk too large' }, 413);
           const body = JSON.parse(text);
@@ -222,26 +280,26 @@ export function createWorker(assets: Assets) {
             return json(
               await mathsAI(
                 parsed.data,
-                env.INFERX_API_KEY,
+                inferxKey,
                 env.BUCKET,
                 fetch,
-                env.OPENROUTER_API_KEY,
-                env.GEMINI_API_KEY,
+                openrouterKey,
+                geminiKey,
               ),
             );
           }
           const parsed = generalRequestSchema.safeParse(body);
           if (!parsed.success) return json({ error: 'Invalid study pages' }, 400);
-          if (!env.GEMINI_API_KEY && !env.OPENROUTER_API_KEY && !env.INFERX_API_KEY)
-            return json({ error: 'AI is unavailable; your import is saved.' }, 503);
+          if (!geminiKey && !openrouterKey && !inferxKey)
+            return json({ error: 'AI is unavailable or retired; your import is saved.' }, 503);
           return json(
             await generalAI(
               parsed.data,
-              env.OPENROUTER_API_KEY,
+              openrouterKey,
               env.BUCKET,
               fetch,
-              env.INFERX_API_KEY,
-              env.GEMINI_API_KEY,
+              inferxKey,
+              geminiKey,
             ),
           );
         }
@@ -362,15 +420,22 @@ export function createWorker(assets: Assets) {
               (!input.entries.length || input.entries.some((e) => !e.candidateId)))
           )
             return json({ error: 'Supply source pages or vocabulary candidates' }, 400);
-          if (!env.GEMINI_API_KEY && !env.INFERX_API_KEY && !env.OPENROUTER_API_KEY)
-            return json({ error: 'AI is temporarily unavailable. Your import is saved.' }, 503);
+          const settingsObj = await env.BUCKET.get('owner/ai-settings.json');
+          const retiredCloud: string[] = settingsObj
+            ? (((await settingsObj.json()) as { retired?: string[] })?.retired ?? [])
+            : [];
+          const geminiKey = retiredCloud.includes('gemini') ? undefined : env.GEMINI_API_KEY;
+          const inferxKey = retiredCloud.includes('inferx') ? undefined : env.INFERX_API_KEY;
+          const openrouterKey = retiredCloud.includes('openrouter') ? undefined : env.OPENROUTER_API_KEY;
+          if (!geminiKey && !inferxKey && !openrouterKey)
+            return json({ error: 'AI is temporarily unavailable or retired. Your import is saved.' }, 503);
           return json(
             await cachedAI(
               input,
-              env.OPENROUTER_API_KEY ?? '',
+              openrouterKey ?? '',
               env.BUCKET,
               (batch, key, beforeCall) =>
-                runAI(batch, key, beforeCall, fetch, env.GEMINI_API_KEY, env.INFERX_API_KEY),
+                runAI(batch, key, beforeCall, fetch, geminiKey, inferxKey),
             ),
           );
         }

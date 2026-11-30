@@ -1325,3 +1325,71 @@ html.platform-web .home-dashboard {
     transform: rotate(360deg);
   }
 }
+
+.ai-dashboard-launch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.ai-dashboard-page .panel {
+  margin-bottom: 16px;
+}
+
+.ai-kpi-grid {
+  margin: 12px 0 18px;
+}
+
+.auto-model-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+}
+
+.auto-model-banner > div {
+  flex: 1;
+  min-width: 180px;
+  display: grid;
+  gap: 2px;
+}
+
+.ai-advanced-box {
+  display: grid;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.cost-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+  color: var(--text-muted);
+}
+
+.agent-metrics-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.ai-agent-card.is-retired {
+  opacity: 0.72;
+}
+
+.priority-pill.retired {
+  background: var(--surface-1);
+  color: var(--text-muted);
+  border: 1px solid var(--line);
+}

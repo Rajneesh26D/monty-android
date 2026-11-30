@@ -72,7 +72,7 @@ export async function connectBackend(address: string, code: string) {
 }
 export async function processBatch(url: string, input: ProcessRequest, signal?: AbortSignal) {
   const vault = await loadAiVault();
-  const hasLocalAgents = vault.agents.some((a) => a.enabled && a.apiKey.trim());
+  const hasLocalAgents = vault.agents.some((a) => a.enabled && !a.retired && a.apiKey.trim());
   let localError: unknown;
   if (hasLocalAgents) {
     try {
@@ -144,7 +144,7 @@ export async function extractGeneral(
 ) {
   const { customPrompt, ...payload } = input;
   const vault = await loadAiVault();
-  const hasLocalAgents = vault.agents.some((a) => a.enabled && a.apiKey.trim());
+  const hasLocalAgents = vault.agents.some((a) => a.enabled && !a.retired && a.apiKey.trim());
   let localError: unknown;
   if (hasLocalAgents) {
     try {
@@ -186,7 +186,7 @@ export async function extractMaths(
   signal?: AbortSignal,
 ) {
   const vault = await loadAiVault();
-  const hasLocalAgents = vault.agents.some((a) => a.enabled && a.apiKey.trim());
+  const hasLocalAgents = vault.agents.some((a) => a.enabled && !a.retired && a.apiKey.trim());
   let localError: unknown;
   if (hasLocalAgents) {
     try {
@@ -213,6 +213,41 @@ export async function extractMaths(
   } catch (backendError) {
     throw localError ?? backendError;
   }
+}
+
+export interface CloudBuiltInAgent {
+  id: 'gemini' | 'inferx' | 'openrouter';
+  name: string;
+  configured: boolean;
+  retired: boolean;
+  costLabel: string;
+  models: string[];
+}
+
+export async function fetchCloudAgents(): Promise<CloudBuiltInAgent[]> {
+  if (!import.meta.env.VITE_HOSTED && !mobileCloud) return [];
+  try {
+    const options: RequestInit = { method: 'GET' };
+    const r = mobileCloud ? await siteFetch('agents', options) : await fetch('/api/agents', options);
+    if (!r.ok) return [];
+    const json = (await r.json()) as { agents?: CloudBuiltInAgent[] };
+    return Array.isArray(json.agents) ? json.agents : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function saveCloudAgentsRetired(
+  retired: ('gemini' | 'inferx' | 'openrouter')[],
+): Promise<boolean> {
+  if (!import.meta.env.VITE_HOSTED && !mobileCloud) return false;
+  const options: RequestInit = {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ retired }),
+  };
+  const r = mobileCloud ? await siteFetch('agents', options) : await fetch('/api/agents', options);
+  return r.ok;
 }
 
 /**

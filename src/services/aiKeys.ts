@@ -4,6 +4,17 @@ import { openDB } from 'idb';
 import { SecureStore } from './secure';
 import { getProviderSpec, type ProviderId } from '../../shared/ai-providers';
 
+export interface AgentUsageStats {
+  calls: number;
+  successes: number;
+  failures: number;
+  estInputTokens: number;
+  estOutputTokens: number;
+  estCostUsd: number;
+  lastUsedModel?: string;
+  lastUsedAt?: number;
+}
+
 export interface ConfiguredAgent {
   id: string;
   providerId: ProviderId;
@@ -12,16 +23,19 @@ export interface ConfiguredAgent {
   model: string;
   baseUrl?: string;
   enabled: boolean;
+  retired?: boolean;
   priority: number;
   lastTestedAt?: number;
   lastTestOk?: boolean;
   lastTestMessage?: string;
   lastTestLatencyMs?: number;
+  usage?: AgentUsageStats;
 }
 
 export interface AiAgentPreferences {
   timeoutSeconds: number;
   retryOnce: boolean;
+  retiredCloudProviders?: ('gemini' | 'inferx' | 'openrouter')[];
 }
 
 interface StoredVault {
@@ -30,7 +44,11 @@ interface StoredVault {
 }
 
 const STORAGE_KEY = 'monty-ai-keys-v1';
-const DEFAULT_PREFS: AiAgentPreferences = { timeoutSeconds: 45, retryOnce: true };
+const DEFAULT_PREFS: AiAgentPreferences = {
+  timeoutSeconds: 45,
+  retryOnce: true,
+  retiredCloudProviders: [],
+};
 
 let memoryCache: StoredVault | null = null;
 const listeners = new Set<(vault: StoredVault) => void>();
@@ -41,12 +59,22 @@ function normalizeVault(raw: Partial<StoredVault> | null | undefined): StoredVau
         .filter((a): a is ConfiguredAgent => !!a && typeof a.providerId === 'string' && typeof a.apiKey === 'string')
         .map((a) => {
           const spec = getProviderSpec(a.providerId);
+          const retired = !!a.retired || a.enabled === false;
           return {
             ...a,
             label: a.label?.trim() || spec.name,
             model: a.model?.trim() || spec.defaultModel,
-            enabled: a.enabled !== false,
+            enabled: !retired,
+            retired,
             priority: Number.isFinite(a.priority) ? a.priority : spec.priorityRank * 10,
+            usage: a.usage ?? {
+              calls: 0,
+              successes: 0,
+              failures: 0,
+              estInputTokens: 0,
+              estOutputTokens: 0,
+              estCostUsd: 0,
+            },
           };
         })
     : [];
@@ -56,18 +84,28 @@ function normalizeVault(raw: Partial<StoredVault> | null | undefined): StoredVau
     raw.prefs.timeoutSeconds <= 180
       ? raw.prefs.timeoutSeconds
       : DEFAULT_PREFS.timeoutSeconds;
+  const retiredCloudProviders = Array.isArray(raw?.prefs?.retiredCloudProviders)
+    ? raw.prefs.retiredCloudProviders.filter(
+        (x): x is 'gemini' | 'inferx' | 'openrouter' =>
+          x === 'gemini' || x === 'inferx' || x === 'openrouter',
+      )
+    : [];
   return {
     agents: sortAgents(agents),
     prefs: {
       timeoutSeconds,
       retryOnce: raw?.prefs?.retryOnce !== false,
+      retiredCloudProviders,
     },
   };
 }
 
-/** Deterministic priority order: lowest priority score first, then provider tier rank. */
+/** Deterministic priority order: active first, lowest priority score first, then provider tier rank. */
 export function sortAgents(agents: ConfiguredAgent[]): ConfiguredAgent[] {
   return [...agents].sort((a, b) => {
+    const aRet = a.retired || !a.enabled ? 1 : 0;
+    const bRet = b.retired || !b.enabled ? 1 : 0;
+    if (aRet !== bRet) return aRet - bRet;
     if (a.priority !== b.priority) return a.priority - b.priority;
     return getProviderSpec(a.providerId).priorityRank - getProviderSpec(b.providerId).priorityRank;
   });
@@ -130,9 +168,12 @@ export async function saveAiVault(vault: StoredVault): Promise<StoredVault> {
 
 export async function addOrUpdateAgent(
   input: Omit<ConfiguredAgent, 'id' | 'priority'> & { id?: string; priority?: number },
+  duplicatePolicy: 'replace' | 'retire' | 'keep' = 'replace',
 ): Promise<ConfiguredAgent> {
   const vault = await loadAiVault();
   const spec = getProviderSpec(input.providerId);
+  const retired = !!input.retired || input.enabled === false;
+  const existingSameId = input.id ? vault.agents.find((a) => a.id === input.id) : undefined;
   const entry: ConfiguredAgent = {
     id:
       input.id ||
@@ -144,18 +185,76 @@ export async function addOrUpdateAgent(
     apiKey: input.apiKey.trim(),
     model: input.model.trim() || spec.defaultModel,
     baseUrl: input.baseUrl?.trim() || undefined,
-    enabled: input.enabled,
+    enabled: !retired,
+    retired,
     priority: input.priority ?? spec.priorityRank * 10,
     lastTestedAt: input.lastTestedAt,
     lastTestOk: input.lastTestOk,
     lastTestMessage: input.lastTestMessage,
     lastTestLatencyMs: input.lastTestLatencyMs,
+    usage: input.usage ?? existingSameId?.usage,
   };
-  const nextAgents = vault.agents.some((a) => a.id === entry.id)
-    ? vault.agents.map((a) => (a.id === entry.id ? entry : a))
-    : [...vault.agents, entry];
+
+  let nextAgents: ConfiguredAgent[];
+  if (existingSameId) {
+    nextAgents = vault.agents.map((a) => (a.id === entry.id ? entry : a));
+  } else {
+    let baseList = vault.agents;
+    if (duplicatePolicy === 'replace') {
+      baseList = baseList.filter((a) => a.providerId !== entry.providerId);
+    } else if (duplicatePolicy === 'retire') {
+      baseList = baseList.map((a) =>
+        a.providerId === entry.providerId ? { ...a, retired: true, enabled: false } : a,
+      );
+    }
+    nextAgents = [...baseList, entry];
+  }
   await saveAiVault({ ...vault, agents: nextAgents });
   return entry;
+}
+
+/** Pauses (retires) or reactivates a saved agent key without deleting it. */
+export async function setAgentRetired(id: string, retired: boolean): Promise<void> {
+  const vault = await loadAiVault();
+  await saveAiVault({
+    ...vault,
+    agents: vault.agents.map((a) => (a.id === id ? { ...a, retired, enabled: !retired } : a)),
+  });
+}
+
+export async function recordAgentUsage(
+  id: string,
+  event: { ok: boolean; modelUsed: string; inputTokens: number; outputTokens: number; estCostUsd: number },
+): Promise<void> {
+  const vault = await loadAiVault();
+  if (!vault.agents.some((a) => a.id === id)) return;
+  await saveAiVault({
+    ...vault,
+    agents: vault.agents.map((a) => {
+      if (a.id !== id) return a;
+      const prev = a.usage ?? {
+        calls: 0,
+        successes: 0,
+        failures: 0,
+        estInputTokens: 0,
+        estOutputTokens: 0,
+        estCostUsd: 0,
+      };
+      return {
+        ...a,
+        usage: {
+          calls: prev.calls + 1,
+          successes: prev.successes + (event.ok ? 1 : 0),
+          failures: prev.failures + (event.ok ? 0 : 1),
+          estInputTokens: prev.estInputTokens + event.inputTokens,
+          estOutputTokens: prev.estOutputTokens + event.outputTokens,
+          estCostUsd: Number((prev.estCostUsd + event.estCostUsd).toFixed(6)),
+          lastUsedModel: event.modelUsed,
+          lastUsedAt: Date.now(),
+        },
+      };
+    }),
+  });
 }
 
 export async function removeAgent(id: string): Promise<void> {
@@ -172,7 +271,7 @@ export function resetAiVaultCacheForTests(): void {
   memoryCache = null;
 }
 
-/** React hook keeping components updated whenever API keys or priorities change. */
+/** React hook keeping components updated whenever API keys, retire state, or usage change. */
 export function useAiVault() {
   const [vault, setVault] = useState<StoredVault>(() => memoryCache ?? { agents: [], prefs: DEFAULT_PREFS });
   const [loaded, setLoaded] = useState(!!memoryCache);

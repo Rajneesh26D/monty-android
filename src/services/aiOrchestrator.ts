@@ -1,9 +1,16 @@
 import {
+  estimateCallCostUsd,
+  getOrderedModelsForProvider,
   getProviderSpec,
   isModelVisionCapable,
   type ProviderId,
 } from '../../shared/ai-providers';
-import { loadAiVault, sortAgents, type ConfiguredAgent } from './aiKeys';
+import {
+  loadAiVault,
+  recordAgentUsage,
+  sortAgents,
+  type ConfiguredAgent,
+} from './aiKeys';
 import {
   invokeProviderOnce,
   listOpenRouterFreeModels,
@@ -62,13 +69,13 @@ async function resolveCandidateModels(agent: ConfiguredAgent, visionNeeded: bool
   if (spec.id === 'openrouter' && (agent.model === 'auto:free' || agent.model === 'auto')) {
     return listOpenRouterFreeModels(visionNeeded);
   }
-  return [agent.model || spec.defaultModel];
+  return getOrderedModelsForProvider(spec, agent.model);
 }
 
 /**
- * Executes an AI task across configured user agents strictly in priority order
- * (Gemini -> OpenAI -> Anthropic -> xAI -> GitHub Copilot -> OpenRouter -> OpenCode -> others).
- * Retries once on transient errors/timeouts before switching to the next agent.
+ * Executes an AI task across active (non-retired) user agents strictly in priority order
+ * (Gemini 1..9 cascade -> OpenAI -> Anthropic -> xAI -> GitHub Copilot -> OpenRouter -> OpenCode -> others).
+ * Retries once on transient errors/timeouts before switching to the next model/agent.
  */
 export async function runWithAgentFallback<T>(options: {
   taskLabel: string;
@@ -83,7 +90,11 @@ export async function runWithAgentFallback<T>(options: {
   timeoutMsOverride?: number;
 }): Promise<{ result: T; agentLabel: string; modelUsed: string; history: AgentAttemptLog[] }> {
   const vault = await loadAiVault();
-  const agents = sortAgents((options.agentsOverride ?? vault.agents).filter((a) => a.enabled && a.apiKey.trim()));
+  const agents = sortAgents(
+    (options.agentsOverride ?? vault.agents).filter(
+      (a) => a.enabled && !a.retired && a.apiKey.trim(),
+    ),
+  );
   const timeoutMs = options.timeoutMsOverride ?? vault.prefs.timeoutSeconds * 1000;
   const maxAttemptsPerModel = vault.prefs.retryOnce ? 2 : 1;
   const pages = options.pages ?? [];
@@ -94,8 +105,10 @@ export async function runWithAgentFallback<T>(options: {
     if (options.signal?.aborted) throw new Error('Operation paused by user.');
     const spec = getProviderSpec(agent.providerId);
     const models = await resolveCandidateModels(agent, visionNeeded);
+    let agentAuthFailed = false;
 
     for (const model of models) {
+      if (agentAuthFailed) break;
       if (options.signal?.aborted) throw new Error('Operation paused by user.');
       if (visionNeeded && !isModelVisionCapable(spec, model)) {
         history.push({
@@ -139,6 +152,21 @@ export async function runWithAgentFallback<T>(options: {
             signal: options.signal,
           });
           const validated = options.validate(res.json ?? res.rawText, res.rawText);
+          const estCostUsd = estimateCallCostUsd(
+            spec,
+            res.modelUsed,
+            res.estInputTokens,
+            res.estOutputTokens,
+          );
+          if (!options.agentsOverride) {
+            void recordAgentUsage(agent.id, {
+              ok: true,
+              modelUsed: res.modelUsed,
+              inputTokens: res.estInputTokens,
+              outputTokens: res.estOutputTokens,
+              estCostUsd,
+            }).catch(() => {});
+          }
           history.push({
             agentLabel: agent.label,
             providerId: agent.providerId,
@@ -169,15 +197,29 @@ export async function runWithAgentFallback<T>(options: {
           if (options.signal?.aborted) throw err;
           const msg = err instanceof Error ? err.message : 'Unknown error';
           const isAuth = err instanceof ProviderCallError && err.kind === 'auth';
+          const isNotFound = err instanceof ProviderCallError && err.kind === 'not_found';
+          if (isAuth) agentAuthFailed = true;
           history.push({
             agentLabel: agent.label,
             providerId: agent.providerId,
             model,
             attempt,
-            status: attempt < maxAttemptsPerModel && !isAuth ? 'retrying' : 'failed',
+            status:
+              attempt < maxAttemptsPerModel && !isAuth && !isNotFound ? 'retrying' : 'failed',
             detail: msg,
           });
-          if (isAuth || attempt >= maxAttemptsPerModel) break;
+          if (isAuth || isNotFound || attempt >= maxAttemptsPerModel) {
+            if (!options.agentsOverride) {
+              void recordAgentUsage(agent.id, {
+                ok: false,
+                modelUsed: model,
+                inputTokens: 0,
+                outputTokens: 0,
+                estCostUsd: 0,
+              }).catch(() => {});
+            }
+            break;
+          }
           await new Promise((r) => setTimeout(r, 1200));
         }
       }
@@ -189,7 +231,7 @@ export async function runWithAgentFallback<T>(options: {
         .filter((h) => h.status === 'failed')
         .map((h) => `${h.agentLabel} (${h.model}): ${h.detail}`)
         .join(' | ')
-    : 'No enabled AI API keys configured.';
+    : 'No active AI API keys configured.';
   emitAgentStatus({
     active: false,
     taskLabel: options.taskLabel,

@@ -1,5 +1,6 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import {
+  getOrderedModelsForProvider,
   getProviderSpec,
   resolveEndpointUrl,
   type ProviderSpec,
@@ -18,7 +19,7 @@ export class ProviderCallError extends Error {
   constructor(
     public status: number | undefined,
     message: string,
-    public kind: 'auth' | 'rate' | 'timeout' | 'output' | 'network' | 'provider',
+    public kind: 'auth' | 'rate' | 'timeout' | 'output' | 'network' | 'provider' | 'not_found',
   ) {
     super(message);
   }
@@ -29,6 +30,8 @@ export interface TransportResult {
   json?: unknown;
   modelUsed: string;
   latencyMs: number;
+  estInputTokens: number;
+  estOutputTokens: number;
 }
 
 let openRouterCache: { expires: number; ids: string[] } | null = null;
@@ -167,6 +170,7 @@ function extractErrorMessage(data: any, status: number): string {
 function classifyHttpError(status: number, data: any): ProviderCallError {
   const msg = extractErrorMessage(data, status);
   if (status === 401 || status === 403) return new ProviderCallError(status, msg, 'auth');
+  if (status === 404) return new ProviderCallError(status, msg, 'not_found');
   if (status === 429) return new ProviderCallError(status, msg, 'rate');
   if (status === 408 || status === 504) return new ProviderCallError(status, msg, 'timeout');
   return new ProviderCallError(status, msg, 'provider');
@@ -189,7 +193,15 @@ function buildPayload(
   requireJson: boolean,
 ): { headers: Record<string, string>; body: unknown } {
   if (spec.protocol === 'gemini') {
-    const parts: any[] = [{ text: userPrompt }];
+    const isGemma = modelId.startsWith('gemma-');
+    const parts: any[] = [];
+    if (isGemma) {
+      parts.push({
+        text: `${systemPrompt}\n${requireJson ? 'Return valid JSON only.\n' : ''}\n${userPrompt}`,
+      });
+    } else {
+      parts.push({ text: userPrompt });
+    }
     for (const p of pages) {
       if (p.text) parts.push({ text: `[Page ${p.number}]\n${p.text}` });
       if (p.image) {
@@ -201,11 +213,11 @@ function buildPayload(
     return {
       headers: { 'X-goog-api-key': apiKey },
       body: {
-        systemInstruction: { parts: [{ text: systemPrompt }] },
+        ...(!isGemma ? { systemInstruction: { parts: [{ text: systemPrompt }] } } : {}),
         contents: [{ role: 'user', parts }],
         generationConfig: {
           maxOutputTokens: maxTokens,
-          ...(requireJson ? { responseMimeType: 'application/json' } : {}),
+          ...(requireJson && !isGemma ? { responseMimeType: 'application/json' } : {}),
         },
       },
     };
@@ -313,6 +325,10 @@ function extractRawText(spec: ProviderSpec, data: any): string {
   return data?.choices?.[0]?.message?.content ?? '';
 }
 
+function estimateTokens(textLength: number, imageCount: number): number {
+  return Math.max(1, Math.round(textLength / 4) + imageCount * 600);
+}
+
 export async function invokeProviderOnce(options: {
   agent: ConfiguredAgent;
   modelOverride?: string;
@@ -336,7 +352,8 @@ export async function invokeProviderOnce(options: {
     signal,
   } = options;
   const spec = getProviderSpec(agent.providerId);
-  const modelId = modelOverride || agent.model || spec.defaultModel;
+  const resolvedDefault = getOrderedModelsForProvider(spec, agent.model)[0] ?? 'gpt-4o-mini';
+  const modelId = modelOverride && modelOverride !== 'auto' ? modelOverride : resolvedDefault;
   const url = resolveEndpointUrl(spec, agent.baseUrl, modelId);
   const { headers, body } = buildPayload(
     spec,
@@ -348,6 +365,12 @@ export async function invokeProviderOnce(options: {
     maxTokens,
     requireJson,
   );
+  const estInputTokens = estimateTokens(
+    systemPrompt.length +
+      userPrompt.length +
+      pages.reduce((s, p) => s + (p.text?.length ?? 0), 0),
+    pages.filter((p) => !!p.image).length,
+  );
   const started = Date.now();
   const res = await httpPost(url, headers, body, timeoutMs, signal);
   const latencyMs = Date.now() - started;
@@ -357,10 +380,19 @@ export async function invokeProviderOnce(options: {
   const rawText = extractRawText(spec, res.data);
   if (!rawText.trim())
     throw new ProviderCallError(res.status, 'Provider returned an empty completion.', 'output');
+  const estOutputTokens = estimateTokens(rawText.length, 0);
 
-  if (!requireJson) return { rawText, modelUsed: modelId, latencyMs };
+  if (!requireJson)
+    return { rawText, modelUsed: modelId, latencyMs, estInputTokens, estOutputTokens };
   try {
-    return { rawText, json: parseModelJSON(rawText), modelUsed: modelId, latencyMs };
+    return {
+      rawText,
+      json: parseModelJSON(rawText),
+      modelUsed: modelId,
+      latencyMs,
+      estInputTokens,
+      estOutputTokens,
+    };
   } catch (e) {
     throw new ProviderCallError(
       res.status,
@@ -370,7 +402,10 @@ export async function invokeProviderOnce(options: {
   }
 }
 
-/** Sends a minimal probe to test whether an API key + model + baseUrl works cleanly. */
+/**
+ * Probes an API key across its ordered model cascade (or pinned model) and returns
+ * the exact model name and latency that answered, or the full error message.
+ */
 export async function testAgentConnection(agent: ConfiguredAgent): Promise<{
   ok: boolean;
   latencyMs: number;
@@ -378,28 +413,38 @@ export async function testAgentConnection(agent: ConfiguredAgent): Promise<{
   errorMessage?: string;
 }> {
   const spec = getProviderSpec(agent.providerId);
-  const modelToTest =
+  const candidates =
     spec.id === 'openrouter' && (agent.model === 'auto' || agent.model === 'auto:free')
-      ? OPENROUTER_FREE_PRIORITY[0]
-      : agent.model || spec.defaultModel;
+      ? OPENROUTER_FREE_PRIORITY.slice(0, 3)
+      : getOrderedModelsForProvider(spec, agent.model);
+
   const started = Date.now();
-  try {
-    const res = await invokeProviderOnce({
-      agent,
-      modelOverride: modelToTest,
-      systemPrompt: 'Health check. Reply strictly with JSON {"ok":true}.',
-      userPrompt: 'Ping',
-      maxTokens: 64,
-      requireJson: true,
-      timeoutMs: 25000,
-    });
-    return { ok: true, latencyMs: res.latencyMs, modelUsed: res.modelUsed };
-  } catch (err) {
-    return {
-      ok: false,
-      latencyMs: Date.now() - started,
-      modelUsed: modelToTest,
-      errorMessage: err instanceof Error ? err.message : 'Connection failed.',
-    };
+  let lastError = 'Connection failed.';
+  let lastModel = candidates[0] || spec.defaultModel;
+
+  for (const modelToTest of candidates) {
+    lastModel = modelToTest;
+    try {
+      const res = await invokeProviderOnce({
+        agent,
+        modelOverride: modelToTest,
+        systemPrompt: 'Health check. Reply strictly with JSON {"ok":true}.',
+        userPrompt: 'Ping',
+        maxTokens: 64,
+        requireJson: true,
+        timeoutMs: 25000,
+      });
+      return { ok: true, latencyMs: res.latencyMs, modelUsed: res.modelUsed };
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : 'Connection failed.';
+      if (err instanceof ProviderCallError && err.kind === 'auth') break;
+    }
   }
+
+  return {
+    ok: false,
+    latencyMs: Date.now() - started,
+    modelUsed: lastModel,
+    errorMessage: lastError,
+  };
 }

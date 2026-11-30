@@ -12,6 +12,7 @@ import { cloudEnabled, mobileCloud } from '../services/cloud';
 import { CloudSettings } from './CloudSettings';
 import { getHapticsEnabled, setHapticsEnabled, triggerHaptic } from '../services/haptics';
 import { AiProvidersSettings } from './AiProvidersSettings';
+import { AiAgentsDashboard } from './AiAgentsDashboard';
 export function Settings({
   state,
   onUpdate,
@@ -27,7 +28,11 @@ export function Settings({
     [code, setCode] = useState(''),
     [connected, setConnected] = useState(false),
     [busy, setBusy] = useState(false),
-    [haptics, setHaptics] = useState(() => getHapticsEnabled());
+    [haptics, setHaptics] = useState(() => getHapticsEnabled()),
+    [aiDashboard, setAiDashboard] = useState<{ open: boolean; addForm: boolean }>({
+      open: false,
+      addForm: false,
+    });
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     getToken().then((t) => setConnected(!!t && !!state.settings.backendUrl));
@@ -41,6 +46,16 @@ export function Settings({
     } finally {
       setBusy(false);
     }
+  }
+  if (aiDashboard.open) {
+    return (
+      <AiAgentsDashboard
+        open={aiDashboard.open}
+        initialAddForm={aiDashboard.addForm}
+        onBack={() => setAiDashboard({ open: false, addForm: false })}
+        notify={notify}
+      />
+    );
   }
   return (
     <div className="settings-page">
@@ -70,7 +85,10 @@ export function Settings({
           </label>
         </div>
       </section>
-      <AiProvidersSettings notify={notify} />
+      <AiProvidersSettings
+        notify={notify}
+        onOpenDashboard={(addForm) => setAiDashboard({ open: true, addForm })}
+      />
       {cloudEnabled && <CloudSettings notify={notify} />}
       {androidUpdates && <Updates />}
       <section className="panel">
@@ -234,8 +252,8 @@ export function Settings({
       </p>
       <div className="settings-build-meta" aria-label="App build info">
         <span>
-          Monty v{typeof __MONTY_VERSION__ !== 'undefined' ? __MONTY_VERSION__ : '2.4.0'} (build{' '}
-          {typeof __MONTY_BUILD__ !== 'undefined' ? __MONTY_BUILD__ : 20400})
+          Monty v{typeof __MONTY_VERSION__ !== 'undefined' ? __MONTY_VERSION__ : '2.4.1'} (build{' '}
+          {typeof __MONTY_BUILD__ !== 'undefined' ? __MONTY_BUILD__ : 20401})
         </span>
         <span>commit {typeof __MONTY_COMMIT__ !== 'undefined' ? __MONTY_COMMIT__ : 'local'}</span>
       </div>
