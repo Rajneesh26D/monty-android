@@ -5,11 +5,17 @@ import {
   useWorkspaceNavigation,
 } from './components/WorkspaceNavigation';
 import { useState, useEffect } from 'react';
-import { App as NativeApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { AppHeader } from './components/AppHeader';
 import { WorkspaceNav } from './components/WorkspaceNav';
 import { HomeDashboard } from './components/HomeDashboard';
+import { BottomSheet } from './components/BottomSheet';
+import { activeShellTab, MobileNavBar, type ShellTab } from './components/MobileShell';
+import {
+  backRouter,
+  initNativeBackButton,
+  useBackPopper,
+} from './services/backNavigation';
 import {
   NotebookPen,
   Calculator,
@@ -43,6 +49,7 @@ const labels: Record<Area, string> = {
   reading: 'PQRS / RS / CT / RC',
 };
 export default function Monty() {
+  useEffect(() => initNativeBackButton(), []);
   return (
     <WorkspaceNavigationProvider>
       <MontyWorkspace />
@@ -95,44 +102,45 @@ function MontyWorkspace() {
     }
   }
   const activeFolder = folderId ? state?.monty?.folders[folderId] : undefined;
-  const studyFolderHandlesBack =
-    !!activeFolder && activeFolder.profile !== 'vocab' && !settings && !articlesOpen;
-  useEffect(() => {
-    if (!Capacitor.isNativePlatform()) return;
-    if ((activeFolder?.profile === 'vocab' && !settings && !articlesOpen) || studyFolderHandlesBack) {
-      return;
+  const childHandlesBack = !!activeFolder && !settings && !articlesOpen;
+  useBackPopper(!childHandlesBack, () => {
+    if (navigationDrawer.getSnapshot().open || navigationDrawer.getSnapshot().busy) {
+      navigationDrawer.closeMenu();
+      return true;
     }
-    const h = NativeApp.addListener('backButton', () => {
-      if (navigationDrawer.getSnapshot().open || navigationDrawer.getSnapshot().busy) {
-        navigationDrawer.closeMenu();
-        return;
-      }
-      if (creating) setCreating(false);
-      else if (settings) setSettings(false);
-      else if (articlesOpen) setArticlesOpen(false);
-      else if (activeFolder) {
-        if (activeFolder.parentId) setFolderId(activeFolder.parentId);
-        else setFolderId(null);
-      } else if (area) {
-        if (area === 'maths' || area === 'reading') setSubject(null);
+    if (settings) {
+      setSettings(false);
+      return true;
+    }
+    if (articlesOpen) {
+      setArticlesOpen(false);
+      return true;
+    }
+    if (area) {
+      if (area === 'maths' || area === 'reading') setSubject(null);
+      setArea(null);
+      return true;
+    }
+    if (subject) {
+      setSubject(null);
+      return true;
+    }
+    return false;
+  });
+  useEffect(() => {
+    backRouter.setHomeHandler(() => {
+      if (settings || articlesOpen || subject || area || folderId) {
+        setArticlesOpen(false);
+        setSettings(false);
+        setFolderId(null);
         setArea(null);
-      } else if (subject) setSubject(null);
-      else void NativeApp.minimizeApp();
+        setSubject(null);
+        return true;
+      }
+      return false;
     });
-    return () => {
-      void h.then((x) => x.remove());
-    };
-  }, [
-    creating,
-    settings,
-    articlesOpen,
-    activeFolder?.id,
-    activeFolder?.parentId,
-    activeFolder?.profile,
-    area,
-    subject,
-    studyFolderHandlesBack,
-  ]);
+    return () => backRouter.setHomeHandler(null);
+  }, [settings, articlesOpen, subject, area, folderId]);
   if (!state || !state.monty)
     return (
       <div className="loading">
@@ -321,10 +329,15 @@ function MontyWorkspace() {
       ))}
     </div>
   );
-  const creationView = creating && !folder && (
-    <div className="modal-backdrop">
+  const creationView = (
+    <BottomSheet
+      open={creating && !folder}
+      onClose={() => setCreating(false)}
+      title="New folder"
+      className="compact-modal"
+    >
       <form
-        className="editor-modal compact-modal"
+        className="sheet-form"
         onSubmit={(e) => {
           e.preventDefault();
           const name = folderName.trim();
@@ -386,7 +399,7 @@ function MontyWorkspace() {
           </button>
         </div>
       </form>
-    </div>
+    </BottomSheet>
   );
   const goHome = () => {
     setArticlesOpen(false);
@@ -407,6 +420,20 @@ function MontyWorkspace() {
     setFolderId(next.id);
     setSettings(false);
   };
+  const handleShellTab = (tab: ShellTab) => {
+    void navigationDrawer.navigate(() => {
+      if (tab === 'home') goHome();
+      else if (tab === 'english') {
+        setArticlesOpen(false);
+        setSettings(false);
+        setFolderId(null);
+        setArea(null);
+        setSubject('english');
+      } else if (tab === 'maths') goArea('maths');
+      else if (tab === 'reading') goArea('reading');
+      else setSettings(true);
+    });
+  };
   const navigation = (
     <WorkspaceNav
       state={state}
@@ -414,9 +441,7 @@ function MontyWorkspace() {
       folderId={folderId}
       settings={settings}
       home={!subject && !settings}
-      nativeBackHandled={
-        (folder?.profile === 'vocab' && !settings && !articlesOpen) || studyFolderHandlesBack
-      }
+      nativeBackHandled={childHandlesBack}
       onArticles={() => setArticlesOpen(true)}
       onHome={goHome}
       onArea={goArea}
@@ -557,6 +582,11 @@ function MontyWorkspace() {
           </>
         )}
       </main>
+      <MobileNavBar
+        active={activeShellTab({ settings, subject, area })}
+        hidden={!!folder}
+        onSelect={handleShellTab}
+      />
       {toastView}
       {creationView}
     </div>

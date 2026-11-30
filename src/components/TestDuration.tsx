@@ -2,9 +2,9 @@ import { QuizOrderControls } from './QuizOrderControls';
 import { defaultQuizCustomization, type QuizCustomization } from '../../shared/quiz-customization';
 export type TestSetup = QuizCustomization & { minutes: number };
 import { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { Clock3, X } from 'lucide-react';
 import { DEFAULT_TIMER_MINUTES, MAX_TIMER_MINUTES } from '../../shared/monty';
+import { BottomSheet } from './BottomSheet';
 
 export function useTestSetup() {
   const [request, setRequest] = useState<{
@@ -17,21 +17,20 @@ export function useTestSetup() {
   const [minutes, setMinutes] = useState(String(DEFAULT_TIMER_MINUTES));
   const [customization, setCustomization] = useState<QuizCustomization>(defaultQuizCustomization);
   const resolver = useRef<((value: TestSetup | null) => void) | null>(null);
-  const dialog = useRef<HTMLDialogElement>(null);
+
   function close(value: TestSetup | null) {
     resolver.current?.(value);
     resolver.current = null;
     setRequest(null);
   }
-  useEffect(() => {
-    if (request) dialog.current?.showModal();
-  }, [request]);
+
   useEffect(
     () => () => {
       resolver.current?.(null);
     },
     [],
   );
+
   function chooseSetup(
     name: string,
     reattempt = false,
@@ -48,15 +47,15 @@ export function useTestSetup() {
       resolver.current = resolve;
     });
   }
-  const timerDialog =
-    request &&
-    createPortal(
-      <dialog
-        ref={dialog}
-        className="timer-dialog"
-        onCancel={() => close(null)}
-        aria-labelledby="timer-title"
-      >
+
+  const timerDialog = (
+    <BottomSheet
+      open={!!request}
+      onClose={() => close(null)}
+      labelledBy="timer-title"
+      className="timer-dialog"
+    >
+      {request && (
         <form
           onSubmit={(event) => {
             event.preventDefault();
@@ -143,8 +142,9 @@ export function useTestSetup() {
             </button>
           </div>
         </form>
-      </dialog>,
-      document.body,
-    );
+      )}
+    </BottomSheet>
+  );
+
   return { chooseSetup, timerDialog };
 }

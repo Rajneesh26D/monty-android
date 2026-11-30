@@ -1,6 +1,7 @@
 import './polyfills';
 import React from 'react';
 import { createRoot } from 'react-dom/client';
+import { Capacitor } from '@capacitor/core';
 import App from './Monty';
 import './styles.css';
 import './responsive.css';
@@ -12,6 +13,9 @@ import './study-design.css';
 import './tokens.css';
 import './mobile-design.css';
 import { initializeAppearance } from './services/appearance';
+document.documentElement.classList.add(
+  Capacitor.isNativePlatform() ? 'platform-native' : 'platform-web',
+);
 initializeAppearance();
 class ErrorBoundary extends React.Component<{ children: React.ReactNode }, { error: boolean }> {
   state = { error: false };

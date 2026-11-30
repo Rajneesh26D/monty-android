@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Flag, Check, ArrowLeft, ArrowRight, Eraser, Send, LayoutGrid, X } from 'lucide-react';
 import { questionProgress } from '../core/questionProgress';
+import { useOverlayBack } from '../services/backNavigation';
 
 export function QuestionTracker({
   ids,
@@ -33,6 +34,7 @@ export function QuestionTracker({
   const launcher = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const close = () => panel.current?.close();
+  useOverlayBack(open, close);
   const jump = (next: number) => {
     close();
     onNavigate(next);

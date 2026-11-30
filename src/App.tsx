@@ -6,8 +6,8 @@ import { useTestSetup } from './components/TestDuration';
 import { StudyNavigator } from './components/StudyNavigator';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AppHeader } from './components/AppHeader';
-import { App as NativeApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
+import { useBackPopper, useOverlayBack } from './services/backNavigation';
 import {
   BookOpen,
   Library,
@@ -110,35 +110,40 @@ export default function App({
   useEffect(() => {
     setLearnLimit(30);
   }, [query, scope, savedOnly, tab]);
-  useEffect(() => {
-    if (!Capacitor.isNativePlatform()) return;
-    const h = NativeApp.addListener('backButton', () => {
-      if (navigationDrawer.getSnapshot().open || navigationDrawer.getSnapshot().busy) {
-        navigationDrawer.closeMenu();
-        return;
-      }
-      if (editing) setEditing(null);
-      else if (activeId) {
-        void timer
-          .pause()
-          .then(() => {
-            setActiveId(null);
-            setTab('quiz');
-          })
-          .catch((error) =>
-            setToast(error instanceof Error ? error.message : 'Could not save your attempt.'),
-          );
-      } else if (analysisId) {
-        setAnalysisId(null);
-        setTab('results');
-      } else if (resultId) setResultId(null);
-      else if (tab !== 'library') setTab('library');
-      else onBack();
-    });
-    return () => {
-      void h.then((x) => x.remove());
-    };
-  }, [tab, activeId, analysisId, resultId, editing, onBack]);
+  useOverlayBack(!!editing, () => setEditing(null));
+  useBackPopper(true, () => {
+    if (navigationDrawer.getSnapshot().open || navigationDrawer.getSnapshot().busy) {
+      navigationDrawer.closeMenu();
+      return true;
+    }
+    if (activeId) {
+      void timer
+        .pause()
+        .then(() => {
+          setActiveId(null);
+          setTab('quiz');
+        })
+        .catch((error) =>
+          setToast(error instanceof Error ? error.message : 'Could not save your attempt.'),
+        );
+      return true;
+    }
+    if (analysisId) {
+      setAnalysisId(null);
+      setTab('results');
+      return true;
+    }
+    if (resultId) {
+      setResultId(null);
+      return true;
+    }
+    if (tab !== 'library') {
+      setTab('library');
+      return true;
+    }
+    onBack();
+    return true;
+  });
   const repairing = useRef(false);
   useEffect(() => {
     if (!state || repairing.current) return;

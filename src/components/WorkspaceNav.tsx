@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Capacitor } from '@capacitor/core';
-import { App as NativeApp } from '@capacitor/app';
+import { useOverlayBack } from '../services/backNavigation';
 import { useWorkspaceNavigation } from './WorkspaceNavigation';
 import { CloudStatus } from './CloudStatus';
 import { BookOpen, Calculator, ChevronRight, Home, Library, Settings, X } from 'lucide-react';
@@ -65,22 +64,7 @@ export function WorkspaceNav({
       document.body.style.overflow = overflow;
     };
   }, [navigation.open]);
-  useEffect(() => {
-    if (!navigation.open || nativeBackHandled || !Capacitor.isNativePlatform()) return;
-    let disposed = false;
-    let remove: (() => void) | undefined;
-    void NativeApp.addListener('backButton', navigation.closeMenu).then((listener) => {
-      if (disposed) void listener.remove();
-      else
-        remove = () => {
-          void listener.remove();
-        };
-    });
-    return () => {
-      disposed = true;
-      remove?.();
-    };
-  }, [navigation.open, nativeBackHandled, navigation.closeMenu]);
+  useOverlayBack(navigation.open && !nativeBackHandled, navigation.closeMenu);
   const navigate = (action: () => void) => {
     void navigation
       .navigate(action)

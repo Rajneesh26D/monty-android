@@ -6,9 +6,8 @@ import { StudyNavigator } from './StudyNavigator';
 import { PdfCard } from './PdfCard';
 import { StudyContent } from './StudyContent';
 import { useEffect, useRef, useState } from 'react';
-import { App as NativeApp } from '@capacitor/app';
-import { Capacitor } from '@capacitor/core';
 import { useWorkspaceNavigation } from './WorkspaceNavigation';
+import { useBackPopper, useOverlayBack } from '../services/backNavigation';
 import {
   Plus,
   FileText,
@@ -195,28 +194,40 @@ export function StudyFolder({
     setSelectedPdf(null);
     setAnalysis(false);
   }
-  useEffect(() => {
-    if (!Capacitor.isNativePlatform()) return;
-    const h = NativeApp.addListener('backButton', () => {
-      if (navigationDrawer.getSnapshot().open || navigationDrawer.getSnapshot().busy) {
-        navigationDrawer.closeMenu();
-        return;
-      }
-      if (review) setReview(null);
-      else if (activeId) {
-        setActiveId(null);
-        setTab('quiz');
-      } else if (analysis) setAnalysis(false);
-      else if (resultId) setResultId(null);
-      else if (selectedPdf) setSelectedPdf(null);
-      else if (mathSaved) setMathSaved(false);
-      else if (tab !== 'practice') setTab('practice');
-      else onBack();
-    });
-    return () => {
-      void h.then((x) => x.remove());
-    };
-  }, [review, activeId, analysis, resultId, selectedPdf, mathSaved, tab, onBack]);
+  useOverlayBack(!!review, () => setReview(null));
+  useBackPopper(true, () => {
+    if (navigationDrawer.getSnapshot().open || navigationDrawer.getSnapshot().busy) {
+      navigationDrawer.closeMenu();
+      return true;
+    }
+    if (activeId) {
+      setActiveId(null);
+      setTab('quiz');
+      return true;
+    }
+    if (analysis) {
+      setAnalysis(false);
+      return true;
+    }
+    if (resultId) {
+      setResultId(null);
+      return true;
+    }
+    if (selectedPdf) {
+      setSelectedPdf(null);
+      return true;
+    }
+    if (mathSaved) {
+      setMathSaved(false);
+      return true;
+    }
+    if (tab !== 'practice') {
+      setTab('practice');
+      return true;
+    }
+    onBack();
+    return true;
+  });
   async function run(file?: File, id?: string) {
     if (controller.current) return;
     controller.current = new AbortController();

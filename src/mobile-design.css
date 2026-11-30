@@ -340,3 +340,187 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-xl);
 }
+
+/* ==========================================================================
+   Phase 2: Edge-to-edge overscroll, Bottom Nav / Tablet Rail, & BottomSheet
+   ========================================================================== */
+html,
+body {
+  overscroll-behavior-y: none;
+}
+
+@keyframes montySheetUp {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.tappable {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform var(--duration-fast) var(--ease-standard);
+}
+
+.tappable:active {
+  transform: scale(0.975);
+}
+
+/* Responsive Mobile Shell Navigation:
+   < 600px: Bottom Navigation Bar
+   600px - 1023px: Left Navigation Rail
+   >= 1024px: Desktop WorkspaceNav sidebar */
+.mobile-shell-nav {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: calc(64px + var(--sab));
+  padding: 4px var(--sar) var(--sab) var(--sal);
+  background: var(--surface-2);
+  border-top: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  z-index: 30;
+}
+
+.mobile-nav-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 56px;
+  min-height: 48px;
+  padding: 4px 6px;
+  background: transparent;
+  border: 0;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.mobile-nav-pill {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 30px;
+  border-radius: 999px;
+}
+
+.mobile-nav-item.is-active {
+  color: var(--accent);
+}
+
+.mobile-nav-item.is-active .mobile-nav-pill {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.mobile-nav-label {
+  line-height: 1.1;
+}
+
+@media (max-width: 599px) {
+  .app-shell.monty-shell:has(.mobile-shell-nav) main {
+    padding-bottom: calc(80px + var(--sab));
+  }
+}
+
+@media (min-width: 600px) and (max-width: 1023px) {
+  .mobile-shell-nav {
+    top: calc(56px + var(--sat));
+    right: auto;
+    bottom: 0;
+    width: calc(84px + var(--sal));
+    height: auto;
+    padding: 16px 6px calc(16px + var(--sab)) var(--sal);
+    border-top: 0;
+    border-right: 1px solid var(--line);
+    flex-direction: column;
+    justify-content: flex-start;
+    gap: 10px;
+  }
+
+  .app-shell.monty-shell:has(.mobile-shell-nav) main {
+    padding-left: calc(84px + var(--sal) + 20px);
+  }
+}
+
+@media (min-width: 1024px) {
+  .mobile-shell-nav {
+    display: none;
+  }
+}
+
+/* Base UI BottomSheet (bottom drawer on mobile, centered modal on >= 600px) */
+.sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.5);
+  z-index: 60;
+}
+
+.bottom-sheet {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  max-height: calc(100dvh - var(--sat) - 24px);
+  padding: 10px 20px calc(20px + var(--sab));
+  border-radius: 28px 28px 0 0;
+  background: var(--surface-2);
+  color: var(--text);
+  border-top: 1px solid var(--line);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  z-index: 61;
+  animation: montySheetUp var(--duration-base) var(--ease-standard);
+}
+
+.bottom-sheet .sheet-handle {
+  display: block;
+  width: 36px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--line);
+  margin: 0 auto 12px;
+}
+
+.bottom-sheet form {
+  display: grid;
+  gap: 14px;
+}
+
+.bottom-sheet .actions,
+.bottom-sheet .timer-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+@media (min-width: 600px) {
+  .bottom-sheet {
+    left: 50%;
+    right: auto;
+    top: 50%;
+    bottom: auto;
+    transform: translate(-50%, -50%);
+    width: min(460px, calc(100vw - 32px));
+    max-height: calc(100dvh - 40px);
+    border-radius: 24px;
+    border: 1px solid var(--line);
+    padding: 24px;
+    animation: none;
+  }
+
+  .bottom-sheet .sheet-handle {
+    display: none;
+  }
+}

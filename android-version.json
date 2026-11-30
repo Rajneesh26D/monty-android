@@ -1,5 +1,5 @@
 {
-  "versionCode": 20127,
-  "versionName": "2.1.27",
-  "notes": "Two-axis Surface (AMOLED, Obsidian, Light) x Accent themes, fixed high-contrast MCQ selected state with check indicator, Appearance live preview, and build info in Settings."
+  "versionCode": 20200,
+  "versionName": "2.2.0",
+  "notes": "Responsive MobileShell with Android bottom navigation bar and tablet rail, edge-to-edge safe areas, Base UI bottom-sheet dialogs with keyboard adjustment, and unified hardware back-button chain."
 }

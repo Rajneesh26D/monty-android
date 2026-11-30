@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, X, Download } from 'lucide-react';
 import { readAttachment, readPdf, download } from '../storage/repository';
 import { isPdf, openNativePdf, pdfName, type PdfSource } from '../services/openPdf';
 import { openPdf } from '../pdf/reader';
+import { useOverlayBack } from '../services/backNavigation';
 
 export function usePdfViewer(notify: (message: string) => void) {
   const [source, setSource] = useState<PdfSource | null>(null);
@@ -40,6 +41,7 @@ export function FileViewer({
     [url, setUrl] = useState('');
   const pdf =
     declaredPdf || (file && new TextDecoder().decode(file.subarray(0, 1024)).includes('%PDF-'));
+  useOverlayBack(true, onClose);
   useEffect(() => {
     dialog.current?.showModal();
   }, []);
