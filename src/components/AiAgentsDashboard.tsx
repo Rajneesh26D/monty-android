@@ -54,11 +54,13 @@ function formatUsd(amount: number): string {
 export function AiAgentsDashboard({
   open = true,
   initialAddForm = false,
+  backendUrl,
   onBack,
   notify,
 }: {
   open?: boolean;
   initialAddForm?: boolean;
+  backendUrl?: string;
   onBack: () => void;
   notify: (msg: string) => void;
 }) {
@@ -92,7 +94,7 @@ export function AiAgentsDashboard({
   useEffect(() => {
     let active = true;
     setCloudLoading(true);
-    void fetchCloudAgents()
+    void fetchCloudAgents(backendUrl)
       .then((list) => {
         if (active) setCloudAgents(list);
       })
@@ -102,7 +104,7 @@ export function AiAgentsDashboard({
     return () => {
       active = false;
     };
-  }, []);
+  }, [backendUrl]);
 
   const spec = getProviderSpec(providerId);
   const filteredProviders = useMemo(() => searchProviders(providerQuery), [providerQuery]);

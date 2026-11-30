@@ -1,9 +1,9 @@
 import { aiResponseSchema, discoverySchema, type ProcessRequest } from '../../shared/validation';
 import { getToken, setToken } from '../storage/repository';
-import { mobileCloud, siteFetch } from './cloud';
+import { mobileCloud, mobileConnection, siteFetch } from './cloud';
 import { loadAiVault } from './aiKeys';
 import { runWithAgentFallback } from './aiOrchestrator';
-import { validateOutput } from '../../server/models';
+import { PRIORITY, validateOutput } from '../../server/models';
 import { SYSTEM_PROMPT, DISCOVERY_PROMPT, ENRICH_PROMPT } from '../../server/prompt';
 import {
   generalPrompt,
@@ -109,6 +109,13 @@ export async function processBatch(url: string, input: ProcessRequest, signal?: 
       localError = err;
     }
   }
+  const allCloudRetired =
+    (['gemini', 'inferx', 'openrouter'] as const).every((id) =>
+      vault.prefs.retiredCloudProviders?.includes(id),
+    );
+  if (allCloudRetired) {
+    throw localError ?? new Error('All cloud and local AI agents are retired. Reactivate an agent in AI Agents Dashboard.');
+  }
   if (import.meta.env.VITE_HOSTED === 'true' || mobileCloud) {
     try {
       const json = await request('/api/process', input, {}, 330000, signal);
@@ -166,6 +173,13 @@ export async function extractGeneral(
       localError = err;
     }
   }
+  const allCloudRetired =
+    (['gemini', 'inferx', 'openrouter'] as const).every((id) =>
+      vault.prefs.retiredCloudProviders?.includes(id),
+    );
+  if (allCloudRetired) {
+    throw localError ?? new Error('All cloud and local AI agents are retired. Reactivate an agent in AI Agents Dashboard.');
+  }
   if (import.meta.env.VITE_OFFLINE === 'true') {
     if (localError) throw localError;
     throw new Error(
@@ -206,6 +220,13 @@ export async function extractMaths(
       localError = err;
     }
   }
+  const allCloudRetired =
+    (['gemini', 'inferx', 'openrouter'] as const).every((id) =>
+      vault.prefs.retiredCloudProviders?.includes(id),
+    );
+  if (allCloudRetired) {
+    throw localError ?? new Error('All cloud and local AI agents are retired. Reactivate an agent in AI Agents Dashboard.');
+  }
   try {
     const json = await request('/api/extract', input, {}, 150000, signal);
     const { mathsOutputSchema } = await import('../../shared/maths-extraction');
@@ -224,30 +245,105 @@ export interface CloudBuiltInAgent {
   models: string[];
 }
 
-export async function fetchCloudAgents(): Promise<CloudBuiltInAgent[]> {
-  if (!import.meta.env.VITE_HOSTED && !mobileCloud) return [];
-  try {
-    const options: RequestInit = { method: 'GET' };
-    const r = mobileCloud ? await siteFetch('agents', options) : await fetch('/api/agents', options);
-    if (!r.ok) return [];
-    const json = (await r.json()) as { agents?: CloudBuiltInAgent[] };
-    return Array.isArray(json.agents) ? json.agents : [];
-  } catch {
+export async function fetchCloudAgents(backendUrl?: string): Promise<CloudBuiltInAgent[]> {
+  const vault = await loadAiVault();
+  const localRetired = new Set(vault.prefs.retiredCloudProviders ?? []);
+  const defaultCloudList = (aiConfigured: boolean): CloudBuiltInAgent[] => [
+    {
+      id: 'gemini',
+      name: 'Cloud Gemini (Backend Secret)',
+      configured: aiConfigured,
+      retired: localRetired.has('gemini'),
+      costLabel: 'Free tier / Connected backend',
+      models: ['gemini-flash-latest'],
+    },
+    {
+      id: 'inferx',
+      name: 'Cloud InferX DeepSeek (Backend Secret)',
+      configured: aiConfigured,
+      retired: localRetired.has('inferx'),
+      costLabel: 'Free tier / Connected backend',
+      models: ['deepseek-v4.1-flash-1017-basic'],
+    },
+    {
+      id: 'openrouter',
+      name: 'Cloud OpenRouter Free Pool (Backend Secret)',
+      configured: aiConfigured,
+      retired: localRetired.has('openrouter'),
+      costLabel: '$0 OpenRouter :free pool',
+      models: [...PRIORITY],
+    },
+  ];
+
+  // 1. Hosted web or paired Android mobileCloud gateway
+  if (import.meta.env.VITE_HOSTED === 'true' || mobileCloud) {
+    if (mobileCloud) {
+      const conn = await mobileConnection();
+      if (!conn || conn.expiresAt <= Date.now()) return [];
+    }
+    try {
+      const r = mobileCloud ? await siteFetch('agents', { method: 'GET' }) : await fetch('/api/agents');
+      if (r.ok) {
+        const json = (await r.json()) as { agents?: CloudBuiltInAgent[] };
+        if (Array.isArray(json.agents) && json.agents.length) {
+          return json.agents.map((a) => ({
+            ...a,
+            retired: a.retired || localRetired.has(a.id),
+          }));
+        }
+      }
+    } catch {
+      /* Older deployed gateway doesn't expose /api/agents yet; fall through to /api/health. */
+    }
+    try {
+      const hr = mobileCloud ? await siteFetch('health', { method: 'GET' }) : await fetch('/api/health');
+      if (hr.ok) {
+        const health = (await hr.json()) as { ok?: boolean; ai?: boolean };
+        if (health.ok) return defaultCloudList(health.ai !== false);
+      }
+    } catch {
+      /* Fallback failed cleanly. */
+    }
     return [];
   }
+
+  // 2. Manual Settings backendUrl + Bearer token connection
+  if (backendUrl?.trim()) {
+    const token = await getToken();
+    if (token) {
+      try {
+        const origin = normalizeBackend(backendUrl);
+        const r = await fetch(`${origin}/health`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (r.ok) {
+          const health = (await r.json()) as { ok?: boolean; ai?: boolean };
+          if (health.ok) return defaultCloudList(health.ai !== false);
+        }
+      } catch {
+        return [];
+      }
+    }
+  }
+
+  return [];
 }
 
 export async function saveCloudAgentsRetired(
   retired: ('gemini' | 'inferx' | 'openrouter')[],
 ): Promise<boolean> {
   if (!import.meta.env.VITE_HOSTED && !mobileCloud) return false;
-  const options: RequestInit = {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ retired }),
-  };
-  const r = mobileCloud ? await siteFetch('agents', options) : await fetch('/api/agents', options);
-  return r.ok;
+  try {
+    const options: RequestInit = {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ retired }),
+    };
+    const r = mobileCloud ? await siteFetch('agents', options) : await fetch('/api/agents', options);
+    return r.ok;
+  } catch {
+    return false;
+  }
 }
 
 /**

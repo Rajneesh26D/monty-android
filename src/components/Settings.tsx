@@ -52,6 +52,7 @@ export function Settings({
       <AiAgentsDashboard
         open={aiDashboard.open}
         initialAddForm={aiDashboard.addForm}
+        backendUrl={state.settings.backendUrl}
         onBack={() => setAiDashboard({ open: false, addForm: false })}
         notify={notify}
       />
@@ -87,6 +88,7 @@ export function Settings({
       </section>
       <AiProvidersSettings
         notify={notify}
+        backendUrl={state.settings.backendUrl}
         onOpenDashboard={(addForm) => setAiDashboard({ open: true, addForm })}
       />
       {cloudEnabled && <CloudSettings notify={notify} />}
@@ -252,8 +254,8 @@ export function Settings({
       </p>
       <div className="settings-build-meta" aria-label="App build info">
         <span>
-          Monty v{typeof __MONTY_VERSION__ !== 'undefined' ? __MONTY_VERSION__ : '2.4.1'} (build{' '}
-          {typeof __MONTY_BUILD__ !== 'undefined' ? __MONTY_BUILD__ : 20401})
+          Monty v{typeof __MONTY_VERSION__ !== 'undefined' ? __MONTY_VERSION__ : '2.4.2'} (build{' '}
+          {typeof __MONTY_BUILD__ !== 'undefined' ? __MONTY_BUILD__ : 20402})
         </span>
         <span>commit {typeof __MONTY_COMMIT__ !== 'undefined' ? __MONTY_COMMIT__ : 'local'}</span>
       </div>

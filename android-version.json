@@ -1,5 +1,5 @@
 {
-  "versionCode": 20401,
-  "versionName": "2.4.1",
-  "notes": "Automatic Gemini model cascade (gemini-4-hydrogen through gemini-3.1-flash-lite), zero-config auto model selection, and dedicated AI Agents Dashboard with Retire/Pause, cloud agent visibility, and cost tracking."
+  "versionCode": 20402,
+  "versionName": "2.4.2",
+  "notes": "Fix AI Agents Dashboard and Settings summary to detect live connected Cloud Agents via /api/health fallback and display combined active BYOK + Cloud counts."
 }

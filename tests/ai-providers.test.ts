@@ -19,6 +19,7 @@ import {
 import { AiProvidersSettings } from '../src/components/AiProvidersSettings';
 import { AiAgentsDashboard } from '../src/components/AiAgentsDashboard';
 import { PdfImportSheet } from '../src/components/PdfImportSheet';
+import { fetchCloudAgents } from '../src/services/api';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -261,5 +262,31 @@ describe('Settings AI Dashboard & PdfImportSheet rendering', () => {
       }),
     );
     expect(typeof sheetHtml).toBe('string');
+  });
+
+  it('detects built-in Cloud Agents via /health fallback when manual backendUrl is configured', async () => {
+    vi.mock('../src/storage/repository', async (importOriginal) => {
+      const mod = await importOriginal<typeof import('../src/storage/repository')>();
+      return {
+        ...mod,
+        getToken: vi.fn(async () => '0'.repeat(64)),
+      };
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (String(url).endsWith('/health')) {
+          return new Response(JSON.stringify({ ok: true, storage: true, ai: true }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return new Response(JSON.stringify({ error: 'Not found' }), { status: 404 });
+      }),
+    );
+    const list = await fetchCloudAgents('https://example-backend.workers.dev');
+    expect(list).toHaveLength(3);
+    expect(list.map((c) => c.id)).toEqual(['gemini', 'inferx', 'openrouter']);
+    expect(list.every((c) => c.configured && !c.retired)).toBe(true);
   });
 });

@@ -1,5 +1,7 @@
+import { useEffect, useState } from 'react';
 import { ArrowUpRight, Bot, Plus } from 'lucide-react';
 import { useAiVault } from '../services/aiKeys';
+import { fetchCloudAgents } from '../services/api';
 
 function formatUsd(amount: number): string {
   if (!amount) return '$0.00';
@@ -12,13 +14,27 @@ function formatUsd(amount: number): string {
  * AI Agents Dashboard (keys, costs, cloud agents, and Retire controls).
  */
 export function AiProvidersSettings({
+  backendUrl,
   onOpenDashboard,
 }: {
   notify: (msg: string) => void;
+  backendUrl?: string;
   onOpenDashboard?: (openAddForm: boolean) => void;
 }) {
   const { agents, prefs } = useAiVault();
-  const activeCount = agents.filter((a) => !a.retired && a.enabled).length;
+  const [cloudActive, setCloudActive] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    void fetchCloudAgents(backendUrl).then((list) => {
+      if (active) setCloudActive(list.filter((c) => c.configured && !c.retired).length);
+    });
+    return () => {
+      active = false;
+    };
+  }, [backendUrl, prefs.retiredCloudProviders]);
+
+  const activeByok = agents.filter((a) => !a.retired && a.enabled).length;
   const retiredCount = agents.filter((a) => !!a.retired || !a.enabled).length;
   const estCost = agents.reduce((s, a) => s + (a.usage?.estCostUsd ?? 0), 0);
 
@@ -30,8 +46,8 @@ export function AiProvidersSettings({
             <Bot size={18} aria-hidden="true" /> AI Agents &amp; API Keys
           </h2>
           <p className="muted">
-            {activeCount} active · {retiredCount} retired · Est. cost {formatUsd(estCost)} ·{' '}
-            {prefs.timeoutSeconds}s timeout
+            {activeByok} personal · {cloudActive} cloud active · {retiredCount} retired · Est. cost{' '}
+            {formatUsd(estCost)}
           </p>
         </div>
       </div>
