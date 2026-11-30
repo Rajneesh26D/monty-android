@@ -55,6 +55,7 @@ describe('Surface x Accent WCAG token contrast', () => {
         expect(contrastRatio(s.textMuted, s.surface1)).toBeGreaterThanOrEqual(4.5);
         expect(contrastRatio(a.accent, s.surface1)).toBeGreaterThanOrEqual(4.5);
         expect(contrastRatio(a.onAccent, a.accentSolid)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(a.onAccent, a.accentHover)).toBeGreaterThanOrEqual(4.5);
         expect(contrastRatio(a.accent, s.bg)).toBeGreaterThanOrEqual(3);
         expect(contrastRatio(s.text, a.accentSoft)).toBeGreaterThanOrEqual(4.5);
         expect(contrastRatio(a.accent, a.accentSoft)).toBeGreaterThanOrEqual(4.5);

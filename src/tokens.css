@@ -39,7 +39,7 @@
   /* Default Accent: Blue */
   --accent: #8AB4FF;
   --accent-solid: #3B6FE0;
-  --accent-hover: #5080EA;
+  --accent-hover: #2E5CC7;
   --on-accent: #FFFFFF;
   --accent-soft: #222837;
   --accent-ring: rgba(138, 180, 255, 0.28);
@@ -140,7 +140,7 @@
 :root[data-accent='blue'] {
   --accent: #8AB4FF;
   --accent-solid: #3B6FE0;
-  --accent-hover: #5080EA;
+  --accent-hover: #2E5CC7;
   --on-accent: #FFFFFF;
   --accent-ring: rgba(138, 180, 255, 0.28);
   --accent-soft: #222837;
@@ -152,7 +152,7 @@
 :root[data-accent='ruby'] {
   --accent: #FF7A8A;
   --accent-solid: #D63049;
-  --accent-hover: #E2475E;
+  --accent-hover: #BC233A;
   --on-accent: #FFFFFF;
   --accent-ring: rgba(255, 122, 138, 0.28);
   --accent-soft: #351F24;
@@ -164,7 +164,7 @@
 :root[data-accent='violet'] {
   --accent: #B79CFF;
   --accent-solid: #7A55E0;
-  --accent-hover: #8C6BE8;
+  --accent-hover: #6743CE;
   --on-accent: #FFFFFF;
   --accent-ring: rgba(183, 156, 255, 0.28);
   --accent-soft: #292537;
@@ -200,7 +200,7 @@
 :root[data-accent='rose'] {
   --accent: #FF8FB8;
   --accent-solid: #C93A74;
-  --accent-hover: #D64D85;
+  --accent-hover: #B12C62;
   --on-accent: #FFFFFF;
   --accent-ring: rgba(255, 143, 184, 0.28);
   --accent-soft: #35222C;

@@ -65,7 +65,7 @@ export const darkAccentTokens: Record<Accent, Omit<AccentTokens, 'accentSoft'> &
   blue: {
     accent: '#8AB4FF',
     accentSolid: '#3B6FE0',
-    accentHover: '#5080EA',
+    accentHover: '#2E5CC7',
     onAccent: '#FFFFFF',
     accentRing: 'rgba(138, 180, 255, 0.28)',
     accentSoft: { amoled: '#222837', obsidian: '#263045' },
@@ -73,7 +73,7 @@ export const darkAccentTokens: Record<Accent, Omit<AccentTokens, 'accentSoft'> &
   ruby: {
     accent: '#FF7A8A',
     accentSolid: '#D63049',
-    accentHover: '#E2475E',
+    accentHover: '#BC233A',
     onAccent: '#FFFFFF',
     accentRing: 'rgba(255, 122, 138, 0.28)',
     accentSoft: { amoled: '#351F24', obsidian: '#392733' },
@@ -81,7 +81,7 @@ export const darkAccentTokens: Record<Accent, Omit<AccentTokens, 'accentSoft'> &
   violet: {
     accent: '#B79CFF',
     accentSolid: '#7A55E0',
-    accentHover: '#8C6BE8',
+    accentHover: '#6743CE',
     onAccent: '#FFFFFF',
     accentRing: 'rgba(183, 156, 255, 0.28)',
     accentSoft: { amoled: '#292537', obsidian: '#2E2C45' },
@@ -105,7 +105,7 @@ export const darkAccentTokens: Record<Accent, Omit<AccentTokens, 'accentSoft'> &
   rose: {
     accent: '#FF8FB8',
     accentSolid: '#C93A74',
-    accentHover: '#D64D85',
+    accentHover: '#B12C62',
     onAccent: '#FFFFFF',
     accentRing: 'rgba(255, 143, 184, 0.28)',
     accentSoft: { amoled: '#35222C', obsidian: '#392A3A' },
