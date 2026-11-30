@@ -58,7 +58,6 @@ export function HomeDashboard({
 
   const pinnedFolders = sortedFolders.filter((f) => f.pinned).slice(0, 4);
   const latest = sortedFolders.slice(0, 6);
-  const continueFolder = activeExamFolder ?? sortedFolders[0];
 
   return (
     <div className="home-dashboard">
@@ -89,7 +88,7 @@ export function HomeDashboard({
         </div>
       </section>
 
-      {(activeVocabTest || continueFolder) && (
+      {(activeExam || activeVocabTest) && (
         <section className="dashboard-continue" aria-label="Continue studying">
           <button
             type="button"
@@ -97,27 +96,18 @@ export function HomeDashboard({
             onClick={() => {
               if (activeExamFolder) onFolder(activeExamFolder);
               else if (activeVocabTest) onEnglish();
-              else if (continueFolder) onFolder(continueFolder);
             }}
           >
             <span className="continue-badge">
               <Play size={16} fill="currentColor" aria-hidden="true" />
             </span>
             <span className="continue-copy">
-              <small>{activeExam || activeVocabTest ? 'IN PROGRESS' : 'RECENT TOPIC'}</small>
-              <strong>
-                {activeExam
-                  ? activeExam.name
-                  : activeVocabTest
-                    ? activeVocabTest.name
-                    : continueFolder!.name}
-              </strong>
+              <small>IN PROGRESS</small>
+              <strong>{activeExam ? activeExam.name : activeVocabTest!.name}</strong>
               <span className="muted">
                 {activeExam
                   ? `Resume exam in ${activeExamFolder?.name ?? 'folder'}`
-                  : activeVocabTest
-                    ? 'Resume English quiz'
-                    : 'Pick up where you left off'}
+                  : 'Resume English quiz'}
               </span>
             </span>
             <ArrowUpRight size={19} aria-hidden="true" />

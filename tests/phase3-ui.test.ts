@@ -74,6 +74,27 @@ it('renders HomeDashboard Continue studying and Pinned topics sections', () => {
   const state = upgradeState(emptyState());
   const firstFolder = Object.values(state.monty!.folders)[0];
   firstFolder.pinned = true;
+  state.monty!.tests['t-draft'] = {
+    id: 't-draft',
+    folderId: firstFolder.id,
+    attachmentId: 'a1',
+    bankId: 'b1',
+    name: 'Active Practice Exam',
+    questionIds: ['q1'],
+    timed: false,
+    durationMs: 0,
+    createdAt: Date.now(),
+    draft: {
+      id: 'd1',
+      index: 0,
+      answers: {},
+      visited: ['q1'],
+      marked: [],
+      order: ['q1'],
+      clock: { remainingMs: 0, elapsedMs: 0, spent: {}, paused: false, lastTickAt: Date.now() },
+      startedAt: Date.now(),
+    },
+  };
   const html = renderToStaticMarkup(
     createElement(HomeDashboard, {
       state,
@@ -85,5 +106,6 @@ it('renders HomeDashboard Continue studying and Pinned topics sections', () => {
     }),
   );
   expect(html).toContain('aria-label="Continue studying"');
+  expect(html).toContain('Active Practice Exam');
   expect(html).toContain('Pinned topics');
 });

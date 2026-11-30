@@ -613,11 +613,47 @@ body {
   flex: none;
 }
 
-/* On phone & tablet with MobileNavBar/Rail, avoid duplicating Subject cards on Home */
+/* Compact 3-column subject pills on phone/tablet instead of duplicating oversized banners */
 @media (max-width: 1023px) {
-  .home-dashboard .dashboard-subjects,
   .home-dashboard .dashboard-subjects-heading {
     display: none;
+  }
+
+  .home-dashboard .dashboard-subjects {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    margin: 0 0 14px;
+  }
+
+  .home-dashboard .dashboard-subjects .subject-card {
+    padding: 12px 10px;
+    border-radius: 16px;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    min-height: 76px;
+  }
+
+  .home-dashboard .dashboard-subjects .subject-card small,
+  .home-dashboard .dashboard-subjects .subject-card p,
+  .home-dashboard .dashboard-subjects .subject-arrow {
+    display: none;
+  }
+
+  .home-dashboard .dashboard-subjects .subject-symbol {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+  }
+
+  .home-dashboard .dashboard-subjects .subject-symbol svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .home-dashboard .dashboard-subjects .subject-card strong {
+    font-size: 14px;
   }
 }
 
