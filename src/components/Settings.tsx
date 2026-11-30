@@ -207,6 +207,13 @@ export function Settings({
             ? 'Free AI has daily limits. Imports resume from the last saved word.'
             : 'Learning and quizzes stay on this device. Free AI has daily limits. See the included setup guide to deploy your backend.'}
       </p>
+      <div className="settings-build-meta" aria-label="App build info">
+        <span>
+          Monty v{typeof __MONTY_VERSION__ !== 'undefined' ? __MONTY_VERSION__ : '2.1.27'} (build{' '}
+          {typeof __MONTY_BUILD__ !== 'undefined' ? __MONTY_BUILD__ : 20127})
+        </span>
+        <span>commit {typeof __MONTY_COMMIT__ !== 'undefined' ? __MONTY_COMMIT__ : 'local'}</span>
+      </div>
     </div>
   );
 }

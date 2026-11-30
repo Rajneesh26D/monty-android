@@ -1522,35 +1522,54 @@ progress::-moz-progress-bar {
   display: flex;
   gap: 13px;
   width: 100%;
-  padding: 17px 15px;
-  border-radius: 14px;
-  border: 1px solid var(--line);
-  background: var(--surface);
+  min-height: 56px;
+  padding: 15px;
+  border-radius: 16px;
+  border: 2px solid var(--line);
+  background: var(--surface-1);
   text-align: left;
-  color: var(--ink);
+  color: var(--text);
   font-size: 14px;
   line-height: 1.6;
-  align-items: flex-start;
+  align-items: center;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 .mcq-option:disabled {
   opacity: 1;
   cursor: default;
 }
 .mcq-option.chosen {
-  border-color: var(--line);
-  background: var(--surface-soft);
-  box-shadow: 0 0 0 1px var(--shadow-color);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+.mcq-option.chosen .option-letter {
+  background: var(--accent-solid);
+  color: var(--on-accent);
+  border-color: var(--accent-solid);
+  font-weight: 700;
+}
+.mcq-option-body {
+  flex: 1;
+  min-width: 0;
+}
+.mcq-option-check {
+  margin-left: auto;
+  color: var(--accent);
+  flex-shrink: 0;
 }
 .option-letter {
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 1px solid var(--line);
+  border: 2px solid var(--line);
   border-radius: 50%;
-  width: 27px;
-  height: 27px;
+  width: 28px;
+  height: 28px;
   flex-shrink: 0;
   font-size: 12px;
+  font-weight: 600;
 }
 .mcq-option.correct {
   border-color: var(--success-border);

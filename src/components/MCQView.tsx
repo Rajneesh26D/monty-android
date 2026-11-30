@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Check } from 'lucide-react';
 import { englishMathText, flowMathText } from '../core/mathsText';
 import type { MCQ } from '../../shared/monty';
 import { WorkedSolution } from './WorkedSolution';
@@ -72,7 +73,7 @@ export function MCQView({
           <RichText text={display(question.stem)} />
         </h2>
       </div>
-      <div className="mcq-options">
+      <div className="mcq-options" role={exam ? undefined : 'radiogroup'} aria-label={exam ? undefined : 'Answer options'}>
         {question.options.map((option) =>
           exam ? (
             <label
@@ -93,6 +94,9 @@ export function MCQView({
           ) : (
             <button
               key={option.id}
+              type="button"
+              role="radio"
+              aria-checked={selected === option.id}
               disabled={disabled}
               className={
                 'mcq-option ' +
@@ -105,17 +109,19 @@ export function MCQView({
                       : ''
                   : '')
               }
-              aria-pressed={selected === option.id}
               onClick={() => onSelect?.(option.id)}
             >
               <span className="option-letter">{option.label}</span>
-              <span>
+              <span className="mcq-option-body">
                 <RichText text={display(option.text)} />
                 {reveal && option.id === question.answerId && <small>Correct answer</small>}
                 {reveal && selected === option.id && option.id !== question.answerId && (
                   <small>Your answer</small>
                 )}
               </span>
+              {selected === option.id && (
+                <Check className="mcq-option-check" size={18} strokeWidth={3} aria-hidden="true" />
+              )}
             </button>
           ),
         )}

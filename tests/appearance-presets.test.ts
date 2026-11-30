@@ -1,7 +1,16 @@
 import { beforeEach, afterEach, it, expect, vi } from 'vitest';
-import { initializeAppearance, setAppearance, themeColors } from '../src/services/appearance';
+import {
+  accents,
+  initializeAppearance,
+  setAccent,
+  setAppearance,
+  setSurface,
+  surfaces,
+} from '../src/services/appearance';
+
 let values: Map<string, string>;
 let root: any;
+
 beforeEach(() => {
   values = new Map();
   root = { dataset: {}, style: {} };
@@ -15,27 +24,33 @@ beforeEach(() => {
   });
   vi.stubGlobal('window', { addEventListener: vi.fn() });
 });
+
 afterEach(() => vi.unstubAllGlobals());
-it('applies the new AMOLED design to an existing device without touching library data', () => {
+
+it('defaults to AMOLED + Blue without touching library data', () => {
   values.set('monty-appearance-v1', JSON.stringify({ mode: 'light', color: 'red' }));
   values.set('study-data', 'keep');
   initializeAppearance();
-  expect(root.dataset).toMatchObject({ mode: 'dark', theme: 'amoled' });
+  expect(root.dataset).toMatchObject({ surface: 'amoled', accent: 'blue', mode: 'dark' });
   expect(values.get('study-data')).toBe('keep');
 });
-it.each(['amoled', 'black', 'youtube', 'red', 'yellow'] as const)(
-  'persists and restores %s',
-  (color) => {
-    expect(themeColors).toContain(color);
-    setAppearance({ mode: 'dark', color });
-    initializeAppearance();
-    expect(root.dataset.theme).toBe(color);
-  },
-);
-it('keeps dark-only themes dark and saves explicit light themes', () => {
-  setAppearance({ mode: 'light', color: 'amoled' });
-  expect(root.dataset).toMatchObject({ mode: 'dark', theme: 'amoled' });
-  setAppearance({ mode: 'light', color: 'red' });
+
+it('migrates legacy monty-appearance-v2 values into surface and accent axes', () => {
+  values.set('monty-appearance-v2', JSON.stringify({ mode: 'light', color: 'red' }));
   initializeAppearance();
-  expect(root.dataset).toMatchObject({ mode: 'light', theme: 'red' });
+  expect(root.dataset).toMatchObject({ surface: 'light', accent: 'ruby', mode: 'light' });
+});
+
+it.each(surfaces)('persists and restores surface %s independently of accent', (surface) => {
+  setAccent('teal');
+  setSurface(surface);
+  initializeAppearance();
+  expect(root.dataset.surface).toBe(surface);
+  expect(root.dataset.accent).toBe('teal');
+});
+
+it.each(accents)('persists and restores accent %s independently of surface', (accent) => {
+  setAppearance({ surface: 'obsidian', accent });
+  initializeAppearance();
+  expect(root.dataset).toMatchObject({ surface: 'obsidian', accent, mode: 'dark' });
 });

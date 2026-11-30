@@ -1,0 +1,276 @@
+/* Single source of truth for Surface x Accent design tokens, safe areas, spacing, and motion.
+   Surfaces own backgrounds/text/lines; Accents ONLY own --accent* tokens (never background washes).
+   Uses precomputed hex/rgba tokens for Chrome 80+ / older Android WebView compatibility. */
+
+:root {
+  /* Safe-area variables: prefer Capacitor 8 injected values with env() fallback */
+  --sat: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+  --sar: var(--safe-area-inset-right, env(safe-area-inset-right, 0px));
+  --sab: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+  --sal: var(--safe-area-inset-left, env(safe-area-inset-left, 0px));
+
+  /* Shape, spacing (4px grid), and motion tokens */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 28px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --duration-fast: 120ms;
+  --duration-base: 200ms;
+  --duration-slow: 300ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+
+  /* Default Surface: AMOLED */
+  color-scheme: dark;
+  --bg: #000000;
+  --surface-1: #0E0E11;
+  --surface-2: #17171B;
+  --text: #ECECF1;
+  --text-muted: #A6A6B3;
+  --line: #272730;
+  --choice-selected: #A8C7FF;
+  --on-choice-selected: #12264A;
+
+  /* Default Accent: Blue */
+  --accent: #8AB4FF;
+  --accent-solid: #3B6FE0;
+  --accent-hover: #5080EA;
+  --on-accent: #FFFFFF;
+  --accent-soft: #222837;
+  --accent-ring: rgba(138, 180, 255, 0.28);
+
+  /* Semantic feedback tokens */
+  --success: #9BE7BB;
+  --success-soft: #183D32;
+  --success-solid: #9BE7BB;
+  --success-border: #477C62;
+  --danger: #FFB4B5;
+  --danger-soft: #48272E;
+  --danger-solid: #FFB4B5;
+  --danger-border: #97616B;
+  --warning: #F3D38D;
+  --warning-soft: #40371F;
+  --warning-solid: #F3D38D;
+  --warning-border: #8D7944;
+  --review: #D4B6FF;
+  --review-soft: #3A2852;
+  --review-solid: #D4B6FF;
+  --review-border: #8967AC;
+  --overlay: rgba(0, 0, 0, 0.56);
+  --shadow-color: rgba(0, 0, 0, 0.35);
+
+  /* Legacy variable aliases for existing components */
+  --paper: var(--bg);
+  --surface: var(--surface-1);
+  --surface-soft: var(--surface-2);
+  --nav-bg: var(--surface-2);
+  --ink: var(--text);
+  --muted: var(--text-muted);
+  --green: var(--accent);
+  --white: var(--surface-1);
+  --gold: var(--warning);
+  --red: var(--danger);
+}
+
+/* ==========================================================================
+   Surface Axis: [data-surface]
+   ========================================================================== */
+:root[data-surface='amoled'] {
+  color-scheme: dark;
+  --bg: #000000;
+  --surface-1: #0E0E11;
+  --surface-2: #17171B;
+  --text: #ECECF1;
+  --text-muted: #A6A6B3;
+  --line: #272730;
+  --choice-selected: #A8C7FF;
+  --on-choice-selected: #12264A;
+}
+
+:root[data-surface='obsidian'] {
+  color-scheme: dark;
+  --bg: #0B0D14;
+  --surface-1: #131722;
+  --surface-2: #1C2233;
+  --text: #E8EAF2;
+  --text-muted: #A3A9BC;
+  --line: #2B334D;
+  --choice-selected: #A8C7FF;
+  --on-choice-selected: #12264A;
+}
+
+:root[data-surface='light'] {
+  color-scheme: light;
+  --bg: #FAFAFC;
+  --surface-1: #FFFFFF;
+  --surface-2: #F1F2F7;
+  --text: #14161F;
+  --text-muted: #4A4F62;
+  --line: #D2D6E4;
+  --choice-selected: #2456BA;
+  --on-choice-selected: #FFFFFF;
+  --success: #14633B;
+  --success-soft: #DEF3E7;
+  --success-solid: #247749;
+  --success-border: #75A78B;
+  --danger: #9F2838;
+  --danger-soft: #FBE4E8;
+  --danger-solid: #AE3044;
+  --danger-border: #CB8894;
+  --warning: #74530A;
+  --warning-soft: #FBEFCF;
+  --warning-solid: #79570C;
+  --warning-border: #BCA367;
+  --review: #69389C;
+  --review-soft: #EEE0FF;
+  --review-solid: #7542A3;
+  --review-border: #AC8CC8;
+  --overlay: rgba(17, 24, 42, 0.56);
+  --shadow-color: rgba(20, 22, 31, 0.08);
+}
+
+/* ==========================================================================
+   Accent Axis (Dark Surfaces: AMOLED & Obsidian)
+   ========================================================================== */
+:root[data-accent='blue'] {
+  --accent: #8AB4FF;
+  --accent-solid: #3B6FE0;
+  --accent-hover: #5080EA;
+  --on-accent: #FFFFFF;
+  --accent-ring: rgba(138, 180, 255, 0.28);
+  --accent-soft: #222837;
+}
+:root[data-surface='obsidian'][data-accent='blue'] {
+  --accent-soft: #263045;
+}
+
+:root[data-accent='ruby'] {
+  --accent: #FF7A8A;
+  --accent-solid: #D63049;
+  --accent-hover: #E2475E;
+  --on-accent: #FFFFFF;
+  --accent-ring: rgba(255, 122, 138, 0.28);
+  --accent-soft: #351F24;
+}
+:root[data-surface='obsidian'][data-accent='ruby'] {
+  --accent-soft: #392733;
+}
+
+:root[data-accent='violet'] {
+  --accent: #B79CFF;
+  --accent-solid: #7A55E0;
+  --accent-hover: #8C6BE8;
+  --on-accent: #FFFFFF;
+  --accent-ring: rgba(183, 156, 255, 0.28);
+  --accent-soft: #292537;
+}
+:root[data-surface='obsidian'][data-accent='violet'] {
+  --accent-soft: #2E2C45;
+}
+
+:root[data-accent='teal'] {
+  --accent: #3DD6C0;
+  --accent-solid: #2CC4AE;
+  --accent-hover: #43D4BF;
+  --on-accent: #00201B;
+  --accent-ring: rgba(61, 214, 192, 0.28);
+  --accent-soft: #152E2D;
+}
+:root[data-surface='obsidian'][data-accent='teal'] {
+  --accent-soft: #1A353B;
+}
+
+:root[data-accent='amber'] {
+  --accent: #FFC857;
+  --accent-solid: #FFB300;
+  --accent-hover: #FFC12E;
+  --on-accent: #1A1200;
+  --accent-ring: rgba(255, 200, 87, 0.28);
+  --accent-soft: #342C1C;
+}
+:root[data-surface='obsidian'][data-accent='amber'] {
+  --accent-soft: #39332B;
+}
+
+:root[data-accent='rose'] {
+  --accent: #FF8FB8;
+  --accent-solid: #C93A74;
+  --accent-hover: #D64D85;
+  --on-accent: #FFFFFF;
+  --accent-ring: rgba(255, 143, 184, 0.28);
+  --accent-soft: #35222C;
+}
+:root[data-surface='obsidian'][data-accent='rose'] {
+  --accent-soft: #392A3A;
+}
+
+/* ==========================================================================
+   Accent Axis (Light Surface)
+   ========================================================================== */
+:root[data-surface='light'][data-accent='blue'] {
+  --accent: #2556C8;
+  --accent-solid: #2556C8;
+  --accent-hover: #1D47AA;
+  --on-accent: #FFFFFF;
+  --accent-soft: #E9EEFA;
+  --accent-ring: rgba(37, 86, 200, 0.24);
+}
+
+:root[data-surface='light'][data-accent='ruby'] {
+  --accent: #C2182F;
+  --accent-solid: #C2182F;
+  --accent-hover: #A41226;
+  --on-accent: #FFFFFF;
+  --accent-soft: #F9E8EA;
+  --accent-ring: rgba(194, 24, 47, 0.24);
+}
+
+:root[data-surface='light'][data-accent='violet'] {
+  --accent: #6A41D1;
+  --accent-solid: #6A41D1;
+  --accent-hover: #5832B6;
+  --on-accent: #FFFFFF;
+  --accent-soft: #F0ECFA;
+  --accent-ring: rgba(106, 65, 209, 0.24);
+}
+
+:root[data-surface='light'][data-accent='teal'] {
+  --accent: #0A7366;
+  --accent-solid: #0A7366;
+  --accent-hover: #085E53;
+  --on-accent: #FFFFFF;
+  --accent-soft: #E6F1F0;
+  --accent-ring: rgba(10, 115, 102, 0.24);
+}
+
+:root[data-surface='light'][data-accent='amber'] {
+  --accent: #8F5F00;
+  --accent-solid: #8F5F00;
+  --accent-hover: #774E00;
+  --on-accent: #FFFFFF;
+  --accent-soft: #F4EFE6;
+  --accent-ring: rgba(143, 95, 0, 0.24);
+}
+
+:root[data-surface='light'][data-accent='rose'] {
+  --accent: #B8316A;
+  --accent-solid: #B8316A;
+  --accent-hover: #9C2658;
+  --on-accent: #FFFFFF;
+  --accent-soft: #F8EAF0;
+  --accent-ring: rgba(184, 49, 106, 0.24);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

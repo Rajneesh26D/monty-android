@@ -9,6 +9,7 @@ import './workspace.css';
 import './themes.css';
 import './navigation.css';
 import './study-design.css';
+import './tokens.css';
 import './mobile-design.css';
 import { initializeAppearance } from './services/appearance';
 initializeAppearance();

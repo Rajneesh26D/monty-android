@@ -14,11 +14,14 @@ const meaning = {
 };
 const themes = ['midnight', 'paper', 'slate', 'gold', 'editorial'];
 const appearances = [
-  ...['amoled', 'black', 'youtube', 'red', 'yellow', 'violet', 'pink', 'teal'].map((color) => ({
-    mode: 'dark',
-    color,
-  })),
-  ...['red', 'yellow', 'violet', 'pink', 'teal'].map((color) => ({ mode: 'light', color })),
+  { surface: 'amoled', accent: 'blue' },
+  { surface: 'amoled', accent: 'ruby' },
+  { surface: 'obsidian', accent: 'violet' },
+  { surface: 'obsidian', accent: 'teal' },
+  { surface: 'obsidian', accent: 'amber' },
+  { surface: 'light', accent: 'blue' },
+  { surface: 'light', accent: 'ruby' },
+  { surface: 'light', accent: 'rose' },
 ];
 const bank = bankSchema.parse({
   version: 1,
@@ -67,15 +70,15 @@ const bank = bankSchema.parse({
 });
 async function prepare(
   page: Page,
-  appearance: { mode: string; color: string },
+  appearance: { surface: string; accent: string } | { mode: string; color: string },
   readerTheme = 'midnight',
   populated = true,
   vocabularySheets = false,
 ) {
   await page.addInitScript(
     ({ appearance, readerTheme }) => {
-      if (!localStorage.getItem('monty-appearance-v2'))
-        localStorage.setItem('monty-appearance-v2', JSON.stringify(appearance));
+      if (!localStorage.getItem('monty-appearance-v3'))
+        localStorage.setItem('monty-appearance-v3', JSON.stringify(appearance));
       if (!localStorage.getItem('monty-reader-theme'))
         localStorage.setItem('monty-reader-theme', readerTheme);
     },
@@ -260,7 +263,7 @@ for (const mode of ['dark', 'light'])
       await expect(page.getByLabel('Reading theme')).toHaveValue(theme);
     });
 for (const appearance of appearances)
-  test(`workspace ${appearance.mode} ${appearance.color}`, async ({ page }, info) => {
+  test(`workspace ${appearance.surface} ${appearance.accent}`, async ({ page }, info) => {
     await prepare(page, appearance);
     await review(page, info, 'home');
     await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
@@ -314,11 +317,11 @@ for (const appearance of appearances)
   });
 
 for (const appearance of [
-  { mode: 'dark', color: 'black' },
-  { mode: 'dark', color: 'amoled' },
-  { mode: 'light', color: 'red' },
+  { surface: 'obsidian', accent: 'blue', mode: 'dark' },
+  { surface: 'amoled', accent: 'ruby', mode: 'dark' },
+  { surface: 'light', accent: 'ruby', mode: 'light' },
 ]) {
-  test(`English quizzes show selected classifications in ${appearance.mode} ${appearance.color}`, async ({
+  test(`English quizzes show selected classifications in ${appearance.surface} ${appearance.accent}`, async ({
     page,
   }, info) => {
     await prepare(page, appearance, 'paper', true, true);
@@ -382,10 +385,10 @@ for (const appearance of [
   });
 }
 
-test('red and AMOLED presets stay selected across navigation and reload', async ({
+test('surface and accent presets stay selected across navigation and reload', async ({
   page,
 }, info) => {
-  await prepare(page, { mode: 'dark', color: 'amoled' });
+  await prepare(page, { surface: 'amoled', accent: 'blue' });
   const settings = async () => {
     await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
     await page
@@ -394,23 +397,28 @@ test('red and AMOLED presets stay selected across navigation and reload', async 
       .click();
   };
   await settings();
-  await page.getByRole('button', { name: 'Red light', exact: true }).click();
-  await expect(page.locator('html')).toHaveAttribute('data-mode', 'light');
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'red');
-  await review(page, info, 'red-light-appearance');
+  await page.getByRole('button', { name: 'Light', exact: true }).click();
+  await page.getByRole('button', { name: 'Ruby accent', exact: true }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-surface', 'light');
+  await expect(page.locator('html')).toHaveAttribute('data-accent', 'ruby');
+  await review(page, info, 'ruby-light-appearance');
   await page.getByRole('button', { name: 'Back', exact: true }).click();
-  await expect(page.getByRole('button', { name: /Switch to (light|dark) theme/ })).toHaveCount(0);
   await page.reload();
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'red');
+  await expect(page.locator('html')).toHaveAttribute('data-surface', 'light');
+  await expect(page.locator('html')).toHaveAttribute('data-accent', 'ruby');
   await settings();
-  await expect(page.getByRole('button', { name: 'Red light', exact: true })).toHaveAttribute(
+  await expect(page.getByRole('button', { name: 'Light', exact: true })).toHaveAttribute(
     'aria-pressed',
     'true',
   );
-  await page.getByRole('button', { name: 'AMOLED dark', exact: true }).click();
-  await expect(page.locator('html')).toHaveAttribute('data-mode', 'dark');
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'amoled');
-  await review(page, info, 'amoled-appearance');
+  await expect(page.getByRole('button', { name: 'Ruby accent', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await page.getByRole('button', { name: 'AMOLED', exact: true }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-surface', 'amoled');
+  await expect(page.locator('html')).toHaveAttribute('data-accent', 'ruby');
+  await review(page, info, 'amoled-ruby-appearance');
 });
 
 test('maths practice shows PDF question numbers across gaps and subparts', async ({ page }) => {

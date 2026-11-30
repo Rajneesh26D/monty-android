@@ -1,5 +1,5 @@
 import { setSystemAppearance } from '../services/systemBars';
-import { useAppearance } from '../services/appearance';
+import { applySystemAppearance, useAppearance } from '../services/appearance';
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import {
   ArrowLeft,
@@ -128,12 +128,8 @@ export function ArticleReading({
       editorial: '#ffffff',
     };
     setSystemAppearance(backgrounds[theme], theme === 'paper' || theme === 'editorial');
-    return () =>
-      setSystemAppearance(
-        globalAppearance.mode === 'dark' ? '#000000' : '#eef0f7',
-        globalAppearance.mode === 'light',
-      );
-  }, [theme, globalAppearance.mode]);
+    return () => applySystemAppearance();
+  }, [theme, globalAppearance.surface]);
   useEffect(() => {
     remember('monty-reader-font', String(fontSize));
   }, [fontSize]);

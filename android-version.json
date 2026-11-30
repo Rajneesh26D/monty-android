@@ -1,5 +1,5 @@
 {
-  "versionCode": 20126,
-  "versionName": "2.1.26",
-  "notes": "Fix Android back navigation, quiz timer/shuffle behavior, Hindi/Idioms PDF extraction with images, and redesign Android dark UI and 3-section home."
+  "versionCode": 20127,
+  "versionName": "2.1.27",
+  "notes": "Two-axis Surface (AMOLED, Obsidian, Light) x Accent themes, fixed high-contrast MCQ selected state with check indicator, Appearance live preview, and build info in Settings."
 }

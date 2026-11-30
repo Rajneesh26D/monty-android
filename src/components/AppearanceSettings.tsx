@@ -1,15 +1,27 @@
-import { Check, Moon, Sun } from 'lucide-react';
-import { darkOnlyThemes, setAppearance, themeColors, useAppearance } from '../services/appearance';
+import { Check, Moon, Smartphone, Sun } from 'lucide-react';
+import {
+  accents,
+  setAccent,
+  setSurface,
+  surfaces,
+  useAppearance,
+  type Accent,
+  type Surface,
+} from '../services/appearance';
 
-const themeLabels: Record<(typeof themeColors)[number], string> = {
-  amoled: 'AMOLED Black',
-  black: 'Obsidian',
-  youtube: 'Crimson Dark',
-  violet: 'Electric Violet',
-  teal: 'Cyber Teal',
-  red: 'Ruby',
-  yellow: 'Amber Gold',
-  pink: 'Rose',
+const surfaceLabels: Record<Surface, string> = {
+  amoled: 'AMOLED',
+  obsidian: 'Obsidian',
+  light: 'Light',
+};
+
+const accentLabels: Record<Accent, string> = {
+  blue: 'Blue',
+  ruby: 'Ruby',
+  violet: 'Violet',
+  teal: 'Teal',
+  amber: 'Amber',
+  rose: 'Rose',
 };
 
 export function AppearanceSettings() {
@@ -19,43 +31,85 @@ export function AppearanceSettings() {
       <div className="appearance-header">
         <h2>Appearance</h2>
         <span className="appearance-current-pill">
-          {appearance.mode === 'dark' ? <Moon size={14} /> : <Sun size={14} />}
-          {themeLabels[appearance.color]} · {appearance.mode}
+          {appearance.surface === 'light' ? <Sun size={14} /> : <Moon size={14} />}
+          {surfaceLabels[appearance.surface]} · {accentLabels[appearance.accent]}
         </span>
       </div>
-      {(['dark', 'light'] as const).map((mode) => (
-        <div className="theme-group" key={mode}>
-          <h3>{mode === 'dark' ? 'Dark themes (Recommended)' : 'Light themes'}</h3>
-          <div className="theme-options" role="group" aria-label={mode + ' themes'}>
-            {themeColors
-              .filter((color) => mode === 'dark' || !darkOnlyThemes.includes(color))
-              .map((color) => {
-                const classicName =
-                  color === 'amoled'
-                    ? 'AMOLED'
-                    : color === 'youtube'
-                      ? 'YouTube'
-                      : color[0].toUpperCase() + color.slice(1);
-                const name = themeLabels[color];
-                const selected = appearance.color === color && appearance.mode === mode;
-                return (
-                  <button
-                    key={color}
-                    data-swatch={color}
-                    data-swatch-mode={mode}
-                    aria-label={classicName + ' ' + mode}
-                    aria-pressed={selected}
-                    className={selected ? 'selected' : ''}
-                    onClick={() => setAppearance({ color, mode })}
-                  >
-                    <span className="theme-swatch">{selected && <Check size={16} />}</span>
-                    <span>{name}</span>
-                  </button>
-                );
-              })}
+
+      <div className="theme-group">
+        <h3>Surface</h3>
+        <div className="surface-options" role="group" aria-label="Surface theme">
+          {surfaces.map((surface) => {
+            const selected = appearance.surface === surface;
+            return (
+              <button
+                key={surface}
+                type="button"
+                data-surface-option={surface}
+                aria-pressed={selected}
+                className={selected ? 'selected' : ''}
+                onClick={() => setSurface(surface)}
+              >
+                {surface === 'light' ? (
+                  <Sun size={16} aria-hidden="true" />
+                ) : surface === 'amoled' ? (
+                  <Smartphone size={16} aria-hidden="true" />
+                ) : (
+                  <Moon size={16} aria-hidden="true" />
+                )}
+                <span>{surfaceLabels[surface]}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="theme-group">
+        <h3>Accent</h3>
+        <div className="theme-options" role="group" aria-label="Accent color">
+          {accents.map((accent) => {
+            const selected = appearance.accent === accent;
+            const label = accentLabels[accent];
+            return (
+              <button
+                key={accent}
+                type="button"
+                data-swatch={accent}
+                aria-label={label + ' accent'}
+                aria-pressed={selected}
+                className={selected ? 'selected' : ''}
+                onClick={() => setAccent(accent)}
+              >
+                <span className="theme-swatch">
+                  {selected && <Check size={14} strokeWidth={3} aria-hidden="true" />}
+                </span>
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="appearance-preview" aria-label="Theme live preview">
+        <span className="appearance-preview-eyebrow">Live preview</span>
+        <div className="appearance-preview-card">
+          <strong>Resilient</strong>
+          <span className="appearance-preview-hindi" lang="hi">
+            कठिनाइयों से जल्दी उबरने में सक्षम
+          </span>
+          <div className="appearance-preview-options">
+            <div className="appearance-preview-option is-selected">
+              <span className="option-letter">A</span>
+              <span>Selected option</span>
+              <Check className="mcq-option-check" size={16} strokeWidth={3} aria-hidden="true" />
+            </div>
+            <div className="appearance-preview-option">
+              <span className="option-letter">B</span>
+              <span>Unselected option</span>
+            </div>
           </div>
         </div>
-      ))}
+      </div>
     </section>
   );
 }
