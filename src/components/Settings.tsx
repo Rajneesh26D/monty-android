@@ -10,6 +10,7 @@ import { androidUpdates } from '../services/updates';
 import { Updates } from './Updates';
 import { cloudEnabled, mobileCloud } from '../services/cloud';
 import { CloudSettings } from './CloudSettings';
+import { getHapticsEnabled, setHapticsEnabled, triggerHaptic } from '../services/haptics';
 export function Settings({
   state,
   onUpdate,
@@ -24,7 +25,8 @@ export function Settings({
   const [url, setUrl] = useState(state.settings.backendUrl),
     [code, setCode] = useState(''),
     [connected, setConnected] = useState(false),
-    [busy, setBusy] = useState(false);
+    [busy, setBusy] = useState(false),
+    [haptics, setHaptics] = useState(() => getHapticsEnabled());
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     getToken().then((t) => setConnected(!!t && !!state.settings.backendUrl));
@@ -46,6 +48,27 @@ export function Settings({
       </button>
       <h1>Settings</h1>
       <AppearanceSettings />
+      <section className="panel">
+        <h2>Feedback</h2>
+        <div className="review-toggle settings-toggle">
+          <label>
+            <span>
+              Haptic feedback<small>Subtle vibration on answers and actions on Android</small>
+            </span>
+            <input
+              type="checkbox"
+              role="switch"
+              checked={haptics}
+              onChange={(e) => {
+                const next = e.target.checked;
+                setHaptics(next);
+                setHapticsEnabled(next);
+                if (next) triggerHaptic('light');
+              }}
+            />
+          </label>
+        </div>
+      </section>
       {cloudEnabled && <CloudSettings notify={notify} />}
       {androidUpdates && <Updates />}
       <section className="panel">
@@ -209,8 +232,8 @@ export function Settings({
       </p>
       <div className="settings-build-meta" aria-label="App build info">
         <span>
-          Monty v{typeof __MONTY_VERSION__ !== 'undefined' ? __MONTY_VERSION__ : '2.1.27'} (build{' '}
-          {typeof __MONTY_BUILD__ !== 'undefined' ? __MONTY_BUILD__ : 20127})
+          Monty v{typeof __MONTY_VERSION__ !== 'undefined' ? __MONTY_VERSION__ : '2.3.0'} (build{' '}
+          {typeof __MONTY_BUILD__ !== 'undefined' ? __MONTY_BUILD__ : 20300})
         </span>
         <span>commit {typeof __MONTY_COMMIT__ !== 'undefined' ? __MONTY_COMMIT__ : 'local'}</span>
       </div>

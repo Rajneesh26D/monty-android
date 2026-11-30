@@ -510,3 +510,13 @@ test('a newly saved maths quiz starts immediately and accepts an answer', async 
   await expect(page.getByRole('radio', { name: /30$/ })).toBeChecked();
   await expect(page.getByText('Test paused', { exact: true })).toHaveCount(0);
 });
+
+test('phone layout handles 135% font scale without horizontal overflow', async ({ page }, info) => {
+  await prepare(page, { surface: 'obsidian', accent: 'blue' }, 'paper', true, true);
+  await page.addStyleTag({ content: 'html { font-size: 135% !important; }' });
+  await review(page, info, 'home-large-font');
+  await page.getByRole('button', { name: 'English', exact: false }).first().click();
+  await page.getByRole('button', { name: 'Vocab', exact: true }).first().click();
+  await page.getByRole('button', { name: /^Anto \/ Syno/ }).click();
+  await review(page, info, 'vocab-large-font');
+});

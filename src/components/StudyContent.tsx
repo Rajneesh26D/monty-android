@@ -40,7 +40,10 @@ export function StudyContent({
           <h3>Synonyms</h3>
           <div className="chips">
             {item.synonyms.map((s) => (
-              <span key={s}>{s}</span>
+              <span className="relation-chip syn" key={s}>
+                <span className="chip-tag" aria-hidden="true">SYN</span>
+                <span className="chip-term">{s}</span>
+              </span>
             ))}
           </div>
         </div>
@@ -50,7 +53,10 @@ export function StudyContent({
           <h3>Antonyms</h3>
           <div className="chips">
             {item.antonyms.map((s) => (
-              <span key={s}>{s}</span>
+              <span className="relation-chip ant" key={s}>
+                <span className="chip-tag" aria-hidden="true">ANT</span>
+                <span className="chip-term">{s}</span>
+              </span>
             ))}
           </div>
         </div>

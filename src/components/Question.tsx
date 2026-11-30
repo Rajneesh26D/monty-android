@@ -1,5 +1,6 @@
 import { Check, X } from 'lucide-react';
 import type { Kind, Question } from '../../shared/types';
+import { triggerHaptic } from '../services/haptics';
 export function Choices({
   question,
   answers,
@@ -26,15 +27,34 @@ export function Choices({
             <div className="option-heading">
               <span className="option-letter">{String.fromCharCode(65 + index)}</span>
               <strong>{option.term}</strong>
-              {reveal && (correct ? <Check size={18} /> : <X size={18} />)}
+              {reveal && (
+                <span className="option-verdict">
+                  {correct ? (
+                    <>
+                      <Check size={16} aria-hidden="true" />
+                      <span className="verdict-label">Correct</span>
+                    </>
+                  ) : (
+                    <>
+                      <X size={16} aria-hidden="true" />
+                      <span className="verdict-label">Wrong</span>
+                    </>
+                  )}
+                </span>
+              )}
             </div>
             <div className="classify" role="group" aria-label={`Classify ${option.term}`}>
               {(['ant', 'syn'] as const).map((kind) => (
                 <button
                   key={kind}
+                  type="button"
                   disabled={disabled}
                   aria-pressed={selected === kind}
-                  onClick={() => onChoose(option.id, kind)}
+                  className={selected === kind ? `kind-${kind}` : ''}
+                  onClick={() => {
+                    triggerHaptic('light');
+                    onChoose(option.id, kind);
+                  }}
                 >
                   <Check className="choice-check" size={14} strokeWidth={3} aria-hidden="true" />
                   {kind === 'ant' ? 'Antonym' : 'Synonym'}

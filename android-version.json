@@ -1,5 +1,5 @@
 {
-  "versionCode": 20200,
-  "versionName": "2.2.0",
-  "notes": "Responsive MobileShell with Android bottom navigation bar and tablet rail, edge-to-edge safe areas, Base UI bottom-sheet dialogs with keyboard adjustment, and unified hardware back-button chain."
+  "versionCode": 20300,
+  "versionName": "2.3.0",
+  "notes": "Complete M3 Expressive UI/UX finish: offline Inter & Devanagari typography, expressive Continue/Pinned home dashboard, count-badged folder pill tabs, labeled SYN/ANT chips, radial accuracy result visuals, tactile haptic feedback toggle, and web decluttering."
 }

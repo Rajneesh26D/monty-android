@@ -4,6 +4,7 @@ import { englishMathText, flowMathText } from '../core/mathsText';
 import type { MCQ } from '../../shared/monty';
 import { WorkedSolution } from './WorkedSolution';
 import { RichText } from './RichText';
+import { triggerHaptic } from '../services/haptics';
 export function MCQView({
   question,
   questionLabel,
@@ -109,7 +110,10 @@ export function MCQView({
                       : ''
                   : '')
               }
-              onClick={() => onSelect?.(option.id)}
+              onClick={() => {
+                triggerHaptic('light');
+                onSelect?.(option.id);
+              }}
             >
               <span className="option-letter">{option.label}</span>
               <span className="mcq-option-body">

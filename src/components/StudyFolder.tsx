@@ -3,6 +3,9 @@ import { QuestionSelection } from './QuestionSelection';
 import { defaultQuizCustomization, type QuizCustomization } from '../../shared/quiz-customization';
 import { useTestSetup } from './TestDuration';
 import { StudyNavigator } from './StudyNavigator';
+import { FolderNav } from './FolderNav';
+import { ResultSummaryCard } from './ResultSummaryCard';
+import { triggerHaptic } from '../services/haptics';
 import { PdfCard } from './PdfCard';
 import { StudyContent } from './StudyContent';
 import { useEffect, useRef, useState } from 'react';
@@ -533,19 +536,14 @@ export function StudyFolder({
         <button className="back-button" onClick={() => setResultId(null)}>
           <ArrowLeft size={17} /> {math ? 'Tests' : 'Results'}
         </button>
-        <div className="result-summary">
-          <span className="eyebrow">Test completed</span>
-          <h1>{result.name}</h1>
-          <div className="score">
-            {result.latest.correct}
-            <span>/{result.latest.total}</span>
-          </div>
-          <p>
-            {result.latest.correct} correct · {result.latest.wrong} wrong ·{' '}
-            {result.latest.unanswered} unanswered
-          </p>
-          <p>Time taken: {time(result.latest.elapsedMs)}</p>
-        </div>
+        <ResultSummaryCard
+          title={result.name}
+          correct={result.latest.correct}
+          wrong={result.latest.wrong}
+          unanswered={result.latest.unanswered}
+          total={result.latest.total}
+          elapsedText={time(result.latest.elapsedMs)}
+        />
         <button
           className="primary full"
           onClick={() => {
@@ -918,32 +916,79 @@ export function StudyFolder({
           </>
         )}
       </div>
-      <nav className="folder-nav" aria-label="Folder navigation">
-        {(math
-          ? [
-              ['notes', 'Notes', StickyNote],
-              ['practice', 'Practice', BookOpen],
-              ['quiz', 'Tests', ClipboardList],
-            ]
-          : [
-              ['notes', 'Notes', StickyNote],
-              ['practice', 'Practice', BookOpen],
-              ['quiz', 'Quiz', ClipboardList],
-              ['bookmarks', 'Bookmarks', Bookmark],
-              ['results', 'Results', BarChart3],
-            ]
-        ).map(([key, label, Icon]: any) => (
-          <button
-            key={key}
-            aria-current={tab === key ? 'page' : undefined}
-            className={tab === key ? 'active' : ''}
-            onClick={() => navigate(key)}
-          >
-            <Icon size={19} />
-            <span>{label}</span>
-          </button>
-        ))}
-      </nav>
+      <FolderNav
+        items={
+          math
+            ? [
+                {
+                  key: 'notes',
+                  label: 'Notes',
+                  icon: StickyNote,
+                  count: Object.values(w.attachments).filter(
+                    (a) => a.folderId === folder.id && a.kind === 'note',
+                  ).length,
+                  active: tab === 'notes',
+                },
+                {
+                  key: 'practice',
+                  label: 'Practice',
+                  icon: BookOpen,
+                  count: files.length,
+                  active: tab === 'practice',
+                },
+                {
+                  key: 'quiz',
+                  label: 'Tests',
+                  icon: ClipboardList,
+                  count: tests.length,
+                  active: tab === 'quiz',
+                },
+              ]
+            : [
+                {
+                  key: 'notes',
+                  label: 'Notes',
+                  icon: StickyNote,
+                  count: Object.values(w.attachments).filter(
+                    (a) => a.folderId === folder.id && a.kind === 'note',
+                  ).length,
+                  active: tab === 'notes',
+                },
+                {
+                  key: 'practice',
+                  label: 'Practice',
+                  icon: BookOpen,
+                  count: files.length,
+                  active: tab === 'practice',
+                },
+                {
+                  key: 'quiz',
+                  label: 'Quiz',
+                  icon: ClipboardList,
+                  count: tests.length,
+                  active: tab === 'quiz',
+                },
+                {
+                  key: 'bookmarks',
+                  label: 'Bookmarks',
+                  icon: Bookmark,
+                  count: refs.length,
+                  active: tab === 'bookmarks',
+                },
+                {
+                  key: 'results',
+                  label: 'Results',
+                  icon: BarChart3,
+                  count: tests.filter((t) => t.latest).length,
+                  active: tab === 'results',
+                },
+              ]
+        }
+        onSelect={(key) => {
+          triggerHaptic('light');
+          navigate(key as typeof tab);
+        }}
+      />
       {review && bank && bank.id === review.bankId && (
         <BankEditor
           bank={bank}

@@ -8,6 +8,7 @@ import {
   Folder,
   NotebookPen,
   Pin,
+  Play,
 } from 'lucide-react';
 import type { State } from '../../shared/types';
 import type { Folder as StudyFolder } from '../../shared/monty';
@@ -36,7 +37,14 @@ export function HomeDashboard({
   const completed =
     Object.values(w.tests).filter((t) => t.latest).length +
     state.tests.filter((t) => t.latest).length;
-  const latest = folders
+
+  const activeExam = Object.values(w.tests).find((t) => t.draft);
+  const activeExamFolder = activeExam
+    ? folders.find((f) => f.id === activeExam.folderId)
+    : undefined;
+  const activeVocabTest = state.tests.find((t) => t.draft);
+
+  const sortedFolders = folders
     .map((f) => ({
       ...f,
       last: Math.max(
@@ -46,8 +54,12 @@ export function HomeDashboard({
           .map((a) => w.practice[a.id]?.updatedAt ?? a.createdAt),
       ),
     }))
-    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.last - a.last)
-    .slice(0, 6);
+    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.last - a.last);
+
+  const pinnedFolders = sortedFolders.filter((f) => f.pinned).slice(0, 4);
+  const latest = sortedFolders.slice(0, 6);
+  const continueFolder = activeExamFolder ?? sortedFolders[0];
+
   return (
     <div className="home-dashboard">
       <section className="dashboard-hero">
@@ -76,6 +88,43 @@ export function HomeDashboard({
           </span>
         </div>
       </section>
+
+      {(activeVocabTest || continueFolder) && (
+        <section className="dashboard-continue" aria-label="Continue studying">
+          <button
+            type="button"
+            className="continue-card"
+            onClick={() => {
+              if (activeExamFolder) onFolder(activeExamFolder);
+              else if (activeVocabTest) onEnglish();
+              else if (continueFolder) onFolder(continueFolder);
+            }}
+          >
+            <span className="continue-badge">
+              <Play size={16} fill="currentColor" aria-hidden="true" />
+            </span>
+            <span className="continue-copy">
+              <small>{activeExam || activeVocabTest ? 'IN PROGRESS' : 'RECENT TOPIC'}</small>
+              <strong>
+                {activeExam
+                  ? activeExam.name
+                  : activeVocabTest
+                    ? activeVocabTest.name
+                    : continueFolder!.name}
+              </strong>
+              <span className="muted">
+                {activeExam
+                  ? `Resume exam in ${activeExamFolder?.name ?? 'folder'}`
+                  : activeVocabTest
+                    ? 'Resume English quiz'
+                    : 'Pick up where you left off'}
+              </span>
+            </span>
+            <ArrowUpRight size={19} aria-hidden="true" />
+          </button>
+        </section>
+      )}
+
       <div className="dashboard-stats">
         {[
           [Folder, folders.length, 'Study topics'],
@@ -94,7 +143,7 @@ export function HomeDashboard({
           </div>
         ))}
       </div>
-      <div className="dashboard-section-heading">
+      <div className="dashboard-section-heading dashboard-subjects-heading">
         <div>
           <span className="eyebrow">PICK YOUR PATH</span>
           <h2>Choose your subject.</h2>
@@ -147,6 +196,42 @@ export function HomeDashboard({
           </div>
           <ArrowUpRight size={20} />
         </button>
+      )}
+      {pinnedFolders.length > 0 && (
+        <section className="dashboard-topics">
+          <div className="dashboard-section-heading">
+            <div>
+              <span className="eyebrow">PINNED</span>
+              <h2>Pinned topics</h2>
+            </div>
+          </div>
+          <div className="recent-topic-grid">
+            {pinnedFolders.map((f) => (
+              <button className="recent-topic is-pinned" key={f.id} onClick={() => onFolder(f)}>
+                <span className="recent-topic-icon">
+                  {f.area === 'maths' ? <Calculator size={21} /> : <BookOpen size={21} />}
+                </span>
+                <div>
+                  <strong>{f.name}</strong>
+                  <small>
+                    {f.area === 'maths'
+                      ? 'Mathematics'
+                      : f.area === 'vocab'
+                        ? 'Vocabulary'
+                        : f.area === 'grammar'
+                          ? 'Grammar'
+                          : 'Reading'}
+                    <span>·</span>
+                    {files.filter((a) => a.folderId === f.id).length +
+                      state.documents.filter((d) => d.folderId === f.id).length}{' '}
+                    files
+                  </small>
+                </div>
+                <Pin size={15} className="pin-indicator" aria-hidden="true" />
+              </button>
+            ))}
+          </div>
+        </section>
       )}
       {latest.length > 0 && (
         <section className="dashboard-topics">

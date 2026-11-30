@@ -524,3 +524,348 @@ body {
     display: none;
   }
 }
+
+/* ==========================================================================
+   Phase 3: Typography (offline Inter + Devanagari), Home, Folder Pills,
+   Labeled Chips, Result Visuals, One-Handed Practice & Declutter
+   ========================================================================== */
+
+body {
+  font-family: 'Inter Variable', 'Inter', 'Noto Sans Devanagari Variable', system-ui, -apple-system,
+    sans-serif;
+}
+
+[lang='hi'],
+.hindi {
+  font-family: 'Noto Sans Devanagari Variable', 'Noto Sans Devanagari', 'Inter Variable', system-ui,
+    sans-serif !important;
+  line-height: 1.72 !important;
+  letter-spacing: 0 !important;
+}
+
+/* Expressive Home: Continue card & Pinned topics */
+.dashboard-continue {
+  margin: 14px 0 18px;
+}
+
+.continue-card {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px;
+  border-radius: 20px;
+  background: var(--surface-1);
+  border: 1.5px solid var(--line);
+  color: var(--text);
+  text-align: left;
+  min-height: 68px;
+  transition: transform var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+
+.continue-card:active {
+  transform: scale(0.985);
+}
+
+.continue-badge {
+  width: 42px;
+  height: 42px;
+  flex: none;
+  border-radius: 14px;
+  background: var(--accent-solid);
+  color: var(--on-accent);
+  display: grid;
+  place-items: center;
+}
+
+.continue-copy {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.continue-copy small {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--accent);
+}
+
+.continue-copy strong {
+  font-size: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.continue-copy .muted {
+  font-size: 13px;
+}
+
+.recent-topic.is-pinned {
+  border-color: var(--accent);
+}
+
+.recent-topic .pin-indicator {
+  color: var(--accent);
+  flex: none;
+}
+
+/* On phone & tablet with MobileNavBar/Rail, avoid duplicating Subject cards on Home */
+@media (max-width: 1023px) {
+  .home-dashboard .dashboard-subjects,
+  .home-dashboard .dashboard-subjects-heading {
+    display: none;
+  }
+}
+
+/* Folder pill tabs with count badges */
+.app-shell .folder-nav .folder-tab-button {
+  position: relative;
+  border-radius: 14px;
+  transition: background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.app-shell .folder-nav .folder-tab-button.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.folder-tab-icon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.folder-tab-count {
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text);
+  margin-left: 4px;
+}
+
+.folder-tab-button.active .folder-tab-count {
+  background: var(--accent-solid);
+  color: var(--on-accent);
+}
+
+/* WordCard & StudyContent labeled SYN / ANT chips (color + text, never color-only) */
+.chips > .relation-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--line);
+  font-size: 13px;
+}
+
+.relation-chip .chip-tag {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  padding: 2px 5px;
+  border-radius: 5px;
+  background: var(--surface-1);
+  color: var(--accent);
+  border: 1px solid var(--line);
+}
+
+.relation-chip.ant .chip-tag {
+  color: var(--text-muted);
+}
+
+.option-verdict {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.option.correct .option-verdict {
+  color: var(--success);
+}
+
+.option.incorrect .option-verdict {
+  color: var(--danger);
+}
+
+/* Result Summary SVG Ring & Segmented Bar */
+.result-summary {
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  padding: 24px 20px;
+  margin: 12px 0 18px;
+}
+
+.result-ring-wrap {
+  position: relative;
+  width: 144px;
+  height: 144px;
+  margin: 14px auto 16px;
+  display: grid;
+  place-items: center;
+}
+
+.result-ring {
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+
+.result-ring-track {
+  fill: none;
+  stroke: var(--surface-2);
+  stroke-width: 10;
+}
+
+.result-ring-fill {
+  fill: none;
+  stroke: var(--accent-solid);
+  stroke-width: 10;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 420ms var(--ease-standard);
+}
+
+.result-ring-center {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  text-align: center;
+}
+
+.result-ring-center .score {
+  font-size: 28px;
+  letter-spacing: -0.04em;
+  margin: 0;
+  line-height: 1.1;
+}
+
+.result-ring-center .score span {
+  font-size: 16px;
+  letter-spacing: 0;
+}
+
+.result-percent {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.result-bar {
+  display: flex;
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--surface-2);
+  margin: 14px 0 12px;
+  gap: 2px;
+}
+
+.result-bar-seg.correct {
+  background: var(--success);
+}
+
+.result-bar-seg.wrong {
+  background: var(--danger);
+}
+
+.result-bar-seg.skipped {
+  background: var(--line);
+}
+
+.result-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px 16px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.result-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.result-legend-item.correct svg {
+  color: var(--success);
+}
+
+.result-legend-item.wrong svg {
+  color: var(--danger);
+}
+
+.result-legend-item.skipped svg {
+  color: var(--text-muted);
+}
+
+.result-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 18px;
+  margin-top: 14px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.result-meta-row > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* One-handed practice & quiz navigation ergonomics on mobile */
+@media (max-width: 599px) {
+  .practice-reader .question-nav,
+  .active-quiz .question-nav {
+    position: sticky;
+    bottom: 8px;
+    background: var(--surface-1);
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    padding: 8px;
+    margin-top: 18px;
+    z-index: 4;
+  }
+
+  .filter-row,
+  .test-actions,
+  .document-actions {
+    flex-wrap: wrap;
+  }
+}
+
+/* Web decluttering on larger viewports */
+html.platform-web .home-dashboard {
+  max-width: 1060px;
+  margin-inline: auto;
+}
+
+/* Respect OS reduced motion across every expressive animation */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

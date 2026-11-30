@@ -4,6 +4,9 @@ import { useWorkspaceNavigation } from './components/WorkspaceNavigation';
 import { defaultQuizCustomization, type QuizCustomization } from '../shared/quiz-customization';
 import { useTestSetup } from './components/TestDuration';
 import { StudyNavigator } from './components/StudyNavigator';
+import { FolderNav } from './components/FolderNav';
+import { ResultSummaryCard } from './components/ResultSummaryCard';
+import { triggerHaptic } from './services/haptics';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AppHeader } from './components/AppHeader';
 import { Capacitor } from '@capacitor/core';
@@ -575,27 +578,19 @@ export default function App({
               <button className="back-button" onClick={() => setResultId(null)}>
                 <ArrowLeft size={18} /> All results
               </button>
-              <div className="result-summary">
-                <span className="eyebrow">Test completed</span>
-                <h1>{result.name}</h1>
-                <div className="score">
-                  {result.latest.score}
-                  <span>/{result.latest.total}</span>
-                </div>
-                <p>
-                  {Math.round((result.latest.score / result.latest.total) * 100)}% ·{' '}
-                  {result.latest.score} correct ·{' '}
-                  {result.latest.wrong ?? result.latest.total - result.latest.score} wrong ·{' '}
-                  {result.latest.unanswered ?? 0} unanswered
-                </p>
-                <p className="muted">{date(result.latest.completedAt)}</p>
-                <p>
-                  Time taken:{' '}
-                  {result.latest.elapsedMs === undefined
+              <ResultSummaryCard
+                title={result.name}
+                correct={result.latest.score}
+                wrong={result.latest.wrong ?? result.latest.total - result.latest.score}
+                unanswered={result.latest.unanswered ?? 0}
+                total={result.latest.total}
+                subtitle={date(result.latest.completedAt)}
+                elapsedText={
+                  result.latest.elapsedMs === undefined
                     ? 'Not recorded'
-                    : time(result.latest.elapsedMs)}
-                </p>
-              </div>
+                    : time(result.latest.elapsedMs)
+                }
+              />
               <button
                 className="primary full"
                 onClick={() => {
@@ -1019,29 +1014,53 @@ export default function App({
           )}
         </div>
         {!fullQuiz && (
-          <nav className="folder-nav" aria-label="Folder navigation">
-            {(
-              [
-                ['notes', 'Notes', StickyNote],
-                ['library', 'Practice', BookOpen],
-                ['quiz', 'Quiz', ClipboardList],
-                ['bookmarks', 'Bookmarks', Bookmark],
-                ['results', 'Results', BarChart3],
-              ] as const
-            ).map(([key, label, Icon]) => (
-              <button
-                key={key}
-                aria-current={
-                  tab === key || (key === 'library' && tab === 'learn') ? 'page' : undefined
-                }
-                onClick={() => navigate(key)}
-                className={tab === key || (key === 'library' && tab === 'learn') ? 'active' : ''}
-              >
-                <Icon size={21} />
-                <span>{label}</span>
-              </button>
-            ))}
-          </nav>
+          <FolderNav
+            items={[
+              {
+                key: 'notes',
+                label: 'Notes',
+                icon: StickyNote,
+                count: Object.values(state.monty?.attachments ?? {}).filter(
+                  (a) =>
+                    a.kind === 'note' &&
+                    a.folderId === (state.documents.find((d) => d.folderId)?.folderId ?? 'vocab-anto-syno'),
+                ).length,
+                active: tab === 'notes',
+              },
+              {
+                key: 'library',
+                label: 'Practice',
+                icon: BookOpen,
+                count: entries.length,
+                active: tab === 'library' || tab === 'learn',
+              },
+              {
+                key: 'quiz',
+                label: 'Quiz',
+                icon: ClipboardList,
+                count: state.tests.length,
+                active: tab === 'quiz',
+              },
+              {
+                key: 'bookmarks',
+                label: 'Bookmarks',
+                icon: Bookmark,
+                count: state.bookmarks.length,
+                active: tab === 'bookmarks',
+              },
+              {
+                key: 'results',
+                label: 'Results',
+                icon: BarChart3,
+                count: state.tests.filter((t) => t.latest).length,
+                active: tab === 'results',
+              },
+            ]}
+            onSelect={(key) => {
+              triggerHaptic('light');
+              navigate(key);
+            }}
+          />
         )}
       </main>
       {pdfViewer}

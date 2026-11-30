@@ -1,6 +1,7 @@
 import { useRef } from 'react';
 import { Bookmark, Pencil, Sparkles } from 'lucide-react';
 import { VocabularyImage } from './VocabularyImage';
+import { triggerHaptic } from '../services/haptics';
 import type { Entry } from '../../shared/types';
 export function BookmarkButton({ saved, onClick }: { saved: boolean; onClick: () => void }) {
   return (
@@ -8,7 +9,10 @@ export function BookmarkButton({ saved, onClick }: { saved: boolean; onClick: ()
       className={'icon-button bookmark ' + (saved ? 'saved' : '')}
       aria-label={saved ? 'Remove bookmark' : 'Bookmark word'}
       aria-pressed={saved}
-      onClick={onClick}
+      onClick={() => {
+        triggerHaptic('light');
+        onClick();
+      }}
     >
       <Bookmark size={21} fill={saved ? 'currentColor' : 'none'} />
     </button>
@@ -66,7 +70,12 @@ export function WordCard({
         <h3>Synonyms</h3>
         <div className="chips">
           {entry.synonyms.length ? (
-            entry.synonyms.map((r) => <span key={r.term}>{r.term}</span>)
+            entry.synonyms.map((r) => (
+              <span className="relation-chip syn" key={r.term}>
+                <span className="chip-tag" aria-hidden="true">SYN</span>
+                <span className="chip-term">{r.term}</span>
+              </span>
+            ))
           ) : (
             <span className="muted">Pending</span>
           )}
@@ -76,7 +85,12 @@ export function WordCard({
         <h3>Antonyms</h3>
         <div className="chips">
           {entry.antonyms.length ? (
-            entry.antonyms.map((r) => <span key={r.term}>{r.term}</span>)
+            entry.antonyms.map((r) => (
+              <span className="relation-chip ant" key={r.term}>
+                <span className="chip-tag" aria-hidden="true">ANT</span>
+                <span className="chip-term">{r.term}</span>
+              </span>
+            ))
           ) : (
             <span className="muted">Pending</span>
           )}
