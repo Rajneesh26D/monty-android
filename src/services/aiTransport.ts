@@ -1,0 +1,405 @@
+import { Capacitor, CapacitorHttp } from '@capacitor/core';
+import {
+  getProviderSpec,
+  resolveEndpointUrl,
+  type ProviderSpec,
+} from '../../shared/ai-providers';
+import { parseModelJSON } from '../../server/provider-response';
+import type { ConfiguredAgent } from './aiKeys';
+import { cloudEnabled, mobileCloud, siteFetch } from './cloud';
+
+export interface AiPageInput {
+  number: number;
+  text?: string;
+  image?: string;
+}
+
+export class ProviderCallError extends Error {
+  constructor(
+    public status: number | undefined,
+    message: string,
+    public kind: 'auth' | 'rate' | 'timeout' | 'output' | 'network' | 'provider',
+  ) {
+    super(message);
+  }
+}
+
+export interface TransportResult {
+  rawText: string;
+  json?: unknown;
+  modelUsed: string;
+  latencyMs: number;
+}
+
+let openRouterCache: { expires: number; ids: string[] } | null = null;
+const OPENROUTER_FREE_PRIORITY = [
+  'google/gemma-4-31b-it:free',
+  'google/gemma-4-26b-a4b-it:free',
+  'nvidia/nemotron-3-ultra-550b-a55b:free',
+  'nvidia/nemotron-3-super-120b-a12b:free',
+  'minimax/minimax-m3.1-flash:free',
+];
+
+async function httpPost(
+  url: string,
+  headers: Record<string, string>,
+  body: unknown,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<{ status: number; data: any; text: string }> {
+  if (signal?.aborted) throw new ProviderCallError(undefined, 'Cancelled by user.', 'network');
+
+  // On Android APK, CapacitorHttp bypasses WebView CORS limits natively.
+  if (Capacitor.isNativePlatform()) {
+    const timer = new Promise<never>((_, reject) =>
+      setTimeout(
+        () => reject(new ProviderCallError(408, `Timed out after ${Math.round(timeoutMs / 1000)}s.`, 'timeout')),
+        timeoutMs,
+      ),
+    );
+    const req = CapacitorHttp.request({
+      url,
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...headers },
+      data: body,
+      connectTimeout: Math.min(20000, timeoutMs),
+      readTimeout: timeoutMs,
+    });
+    const res = await Promise.race([req, timer]);
+    const text = typeof res.data === 'string' ? res.data : JSON.stringify(res.data ?? {});
+    let parsed: any = res.data;
+    if (typeof res.data === 'string') {
+      try {
+        parsed = JSON.parse(res.data);
+      } catch {
+        parsed = { raw: res.data };
+      }
+    }
+    return { status: res.status, data: parsed, text };
+  }
+
+  const controller = new AbortController();
+  let timedOut = false;
+  const onAbort = () => controller.abort();
+  signal?.addEventListener('abort', onAbort, { once: true });
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  const runFetch = async (useProxy: boolean) => {
+    const options: RequestInit = {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(useProxy ? {} : headers),
+      },
+      body: JSON.stringify(useProxy ? { url, headers, body, timeoutMs } : body),
+      signal: controller.signal,
+    };
+    const r = useProxy
+      ? mobileCloud
+        ? await siteFetch('ai-proxy', options)
+        : await fetch('/api/ai-proxy', options)
+      : await fetch(url, options);
+    const text = await r.text();
+    let parsed: any = {};
+    try {
+      parsed = text ? JSON.parse(text) : {};
+    } catch {
+      parsed = { raw: text };
+    }
+    return { status: r.status, data: parsed, text };
+  };
+
+  try {
+    try {
+      return await runFetch(false);
+    } catch (err) {
+      if (timedOut)
+        throw new ProviderCallError(408, `Timed out after ${Math.round(timeoutMs / 1000)}s.`, 'timeout');
+      if (signal?.aborted) throw err;
+      // On hosted Web builds, fall back to authenticated /api/ai-proxy if browser CORS blocked the direct call.
+      if (cloudEnabled) return await runFetch(true);
+      throw err;
+    }
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
+  }
+}
+
+export async function listOpenRouterFreeModels(visionNeeded: boolean): Promise<string[]> {
+  if (openRouterCache && openRouterCache.expires > Date.now()) return openRouterCache.ids;
+  try {
+    const r = await fetch('https://openrouter.ai/api/v1/models');
+    if (!r.ok) return OPENROUTER_FREE_PRIORITY;
+    const json = (await r.json()) as {
+      data?: { id: string; pricing?: Record<string, string>; architecture?: { input_modalities?: string[] } }[];
+    };
+    const free = (json.data ?? []).filter(
+      (m) =>
+        m.id.endsWith(':free') &&
+        Number(m.pricing?.prompt) === 0 &&
+        Number(m.pricing?.completion) === 0 &&
+        (!visionNeeded || m.architecture?.input_modalities?.includes('image')),
+    );
+    const ids = [
+      ...OPENROUTER_FREE_PRIORITY.filter((id) => free.some((m) => m.id === id)),
+      ...free.map((m) => m.id).filter((id) => !OPENROUTER_FREE_PRIORITY.includes(id)),
+    ].slice(0, 8);
+    openRouterCache = { expires: Date.now() + 1800_000, ids: ids.length ? ids : OPENROUTER_FREE_PRIORITY };
+    return openRouterCache.ids;
+  } catch {
+    return OPENROUTER_FREE_PRIORITY;
+  }
+}
+
+function extractErrorMessage(data: any, status: number): string {
+  const detail =
+    data?.error?.message ||
+    data?.message ||
+    (typeof data?.error === 'string' ? data.error : '') ||
+    (typeof data?.raw === 'string' ? data.raw.slice(0, 220) : '');
+  return detail ? `HTTP ${status}: ${detail}` : `HTTP ${status} from provider`;
+}
+
+function classifyHttpError(status: number, data: any): ProviderCallError {
+  const msg = extractErrorMessage(data, status);
+  if (status === 401 || status === 403) return new ProviderCallError(status, msg, 'auth');
+  if (status === 429) return new ProviderCallError(status, msg, 'rate');
+  if (status === 408 || status === 504) return new ProviderCallError(status, msg, 'timeout');
+  return new ProviderCallError(status, msg, 'provider');
+}
+
+function stripDataPrefix(dataUrl: string): { mimeType: string; data: string } {
+  const m = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+  if (m) return { mimeType: m[1], data: m[2] };
+  return { mimeType: 'image/jpeg', data: dataUrl.split(',')[1] || dataUrl };
+}
+
+function buildPayload(
+  spec: ProviderSpec,
+  modelId: string,
+  apiKey: string,
+  systemPrompt: string,
+  userPrompt: string,
+  pages: AiPageInput[],
+  maxTokens: number,
+  requireJson: boolean,
+): { headers: Record<string, string>; body: unknown } {
+  if (spec.protocol === 'gemini') {
+    const parts: any[] = [{ text: userPrompt }];
+    for (const p of pages) {
+      if (p.text) parts.push({ text: `[Page ${p.number}]\n${p.text}` });
+      if (p.image) {
+        const { mimeType, data } = stripDataPrefix(p.image);
+        parts.push({ text: `Image for page ${p.number}:` });
+        parts.push({ inlineData: { mimeType, data } });
+      }
+    }
+    return {
+      headers: { 'X-goog-api-key': apiKey },
+      body: {
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ role: 'user', parts }],
+        generationConfig: {
+          maxOutputTokens: maxTokens,
+          ...(requireJson ? { responseMimeType: 'application/json' } : {}),
+        },
+      },
+    };
+  }
+
+  if (spec.protocol === 'anthropic') {
+    const content: any[] = [{ type: 'text', text: userPrompt }];
+    for (const p of pages) {
+      if (p.text) content.push({ type: 'text', text: `[Page ${p.number}]\n${p.text}` });
+      if (p.image) {
+        const { mimeType, data } = stripDataPrefix(p.image);
+        content.push({
+          type: 'image',
+          source: { type: 'base64', media_type: mimeType, data },
+        });
+      }
+    }
+    return {
+      headers: {
+        'x-api-key': apiKey,
+        'anthropic-version': '2023-06-01',
+        'anthropic-dangerous-direct-browser-access': 'true',
+      },
+      body: {
+        model: modelId,
+        max_tokens: maxTokens,
+        system: systemPrompt,
+        messages: [{ role: 'user', content }],
+      },
+    };
+  }
+
+  if (spec.protocol === 'cohere') {
+    const pageText = pages.map((p) => `[Page ${p.number}]\n${p.text ?? ''}`).join('\n');
+    return {
+      headers: { Authorization: `Bearer ${apiKey}` },
+      body: {
+        model: modelId,
+        max_tokens: maxTokens,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: pageText ? `${userPrompt}\n\n${pageText}` : userPrompt },
+        ],
+      },
+    };
+  }
+
+  // OpenAI-compatible protocol (OpenAI, xAI, GitHub Models, OpenRouter, OpenCode Zen, DeepSeek, Groq, Mistral, etc.)
+  const hasImages = pages.some((p) => !!p.image);
+  let userContent: any;
+  if (!hasImages) {
+    const pageText = pages.map((p) => `[Page ${p.number}]\n${p.text ?? ''}`).join('\n');
+    userContent = pageText ? `${userPrompt}\n\n${pageText}` : userPrompt;
+  } else {
+    const blocks: any[] = [{ type: 'text', text: userPrompt }];
+    for (const p of pages) {
+      if (p.text) blocks.push({ type: 'text', text: `[Page ${p.number}]\n${p.text}` });
+      if (p.image) {
+        blocks.push({ type: 'text', text: `Image for page ${p.number}:` });
+        blocks.push({ type: 'image_url', image_url: { url: p.image } });
+      }
+    }
+    userContent = blocks;
+  }
+
+  const headers: Record<string, string> = { Authorization: `Bearer ${apiKey}` };
+  if (spec.id === 'openrouter') {
+    headers['HTTP-Referer'] = 'https://monty.study';
+    headers['X-Title'] = 'Monty Study';
+  }
+  return {
+    headers,
+    body: {
+      model: modelId,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userContent },
+      ],
+      max_tokens: maxTokens,
+      temperature: 0.1,
+    },
+  };
+}
+
+function extractRawText(spec: ProviderSpec, data: any): string {
+  if (spec.protocol === 'gemini') {
+    const parts = data?.candidates?.[0]?.content?.parts;
+    if (!Array.isArray(parts)) return '';
+    return parts
+      .filter((p: any) => !p.thought)
+      .map((p: any) => p.text || '')
+      .join('');
+  }
+  if (spec.protocol === 'anthropic') {
+    const blocks = data?.content;
+    if (!Array.isArray(blocks)) return '';
+    return blocks
+      .filter((b: any) => b.type === 'text')
+      .map((b: any) => b.text || '')
+      .join('');
+  }
+  if (spec.protocol === 'cohere') {
+    return data?.message?.content?.[0]?.text ?? '';
+  }
+  return data?.choices?.[0]?.message?.content ?? '';
+}
+
+export async function invokeProviderOnce(options: {
+  agent: ConfiguredAgent;
+  modelOverride?: string;
+  systemPrompt: string;
+  userPrompt: string;
+  pages?: AiPageInput[];
+  maxTokens?: number;
+  requireJson?: boolean;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}): Promise<TransportResult> {
+  const {
+    agent,
+    modelOverride,
+    systemPrompt,
+    userPrompt,
+    pages = [],
+    maxTokens = 6000,
+    requireJson = true,
+    timeoutMs = 45000,
+    signal,
+  } = options;
+  const spec = getProviderSpec(agent.providerId);
+  const modelId = modelOverride || agent.model || spec.defaultModel;
+  const url = resolveEndpointUrl(spec, agent.baseUrl, modelId);
+  const { headers, body } = buildPayload(
+    spec,
+    modelId,
+    agent.apiKey,
+    systemPrompt,
+    userPrompt,
+    pages,
+    maxTokens,
+    requireJson,
+  );
+  const started = Date.now();
+  const res = await httpPost(url, headers, body, timeoutMs, signal);
+  const latencyMs = Date.now() - started;
+
+  if (res.status < 200 || res.status >= 300) throw classifyHttpError(res.status, res.data);
+
+  const rawText = extractRawText(spec, res.data);
+  if (!rawText.trim())
+    throw new ProviderCallError(res.status, 'Provider returned an empty completion.', 'output');
+
+  if (!requireJson) return { rawText, modelUsed: modelId, latencyMs };
+  try {
+    return { rawText, json: parseModelJSON(rawText), modelUsed: modelId, latencyMs };
+  } catch (e) {
+    throw new ProviderCallError(
+      res.status,
+      e instanceof Error ? e.message : 'Model returned invalid JSON.',
+      'output',
+    );
+  }
+}
+
+/** Sends a minimal probe to test whether an API key + model + baseUrl works cleanly. */
+export async function testAgentConnection(agent: ConfiguredAgent): Promise<{
+  ok: boolean;
+  latencyMs: number;
+  modelUsed: string;
+  errorMessage?: string;
+}> {
+  const spec = getProviderSpec(agent.providerId);
+  const modelToTest =
+    spec.id === 'openrouter' && (agent.model === 'auto' || agent.model === 'auto:free')
+      ? OPENROUTER_FREE_PRIORITY[0]
+      : agent.model || spec.defaultModel;
+  const started = Date.now();
+  try {
+    const res = await invokeProviderOnce({
+      agent,
+      modelOverride: modelToTest,
+      systemPrompt: 'Health check. Reply strictly with JSON {"ok":true}.',
+      userPrompt: 'Ping',
+      maxTokens: 64,
+      requireJson: true,
+      timeoutMs: 25000,
+    });
+    return { ok: true, latencyMs: res.latencyMs, modelUsed: res.modelUsed };
+  } catch (err) {
+    return {
+      ok: false,
+      latencyMs: Date.now() - started,
+      modelUsed: modelToTest,
+      errorMessage: err instanceof Error ? err.message : 'Connection failed.',
+    };
+  }
+}

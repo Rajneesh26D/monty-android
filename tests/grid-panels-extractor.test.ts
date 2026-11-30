@@ -1,0 +1,93 @@
+import { describe, expect, it } from 'vitest';
+import type { PageData, TextItem } from '../src/pdf/parser';
+import {
+  detectGridGeometry,
+  runGridPanelsExtractor,
+  sliceGridPanels,
+} from '../src/pdf/extractors/gridPanels';
+
+function item(text: string, x: number, y: number): TextItem {
+  return { text, x, y, width: text.length * 5, height: 10, fontName: 'F1' };
+}
+
+function make2x2SlidePage(number: number): PageData {
+  const items: TextItem[] = [
+    // TL panel (Slide 1 concept)
+    item('Compound interest basic understanding', 80, 60),
+    item('SI vs CI difference formula', 90, 95),
+    item('Bhutesh sir Maths', 250, 210),
+    // TR panel (Slide 2 MCQ)
+    item('Q. 25 Find the compound interest on Rs 8192', 490, 60),
+    item('a) 1735  b) 1634', 500, 120),
+    item('c) 1640  d) 1740', 500, 140),
+    item('Bhutesh sir Maths', 700, 210),
+    // BL panel (Slide 3)
+    item('Pascal ratio method for 3 years', 80, 310),
+    item('Bhutesh sir Maths', 250, 490),
+    // BR panel (Slide 4)
+    item('Multiplying factor derivation', 490, 310),
+    item('Bhutesh sir Maths', 700, 490),
+  ];
+  return {
+    number,
+    width: 842,
+    height: 595,
+    items,
+    text: items.map((i) => i.text).join('\n'),
+    hasVisualContent: true,
+  };
+}
+
+describe('Multi-panel 2x2 grid slicer & extractor', () => {
+  it('detects 2x2 landscape slide grids without triggering on portrait pages', () => {
+    const landscapeGrid = [make2x2SlidePage(1), make2x2SlidePage(2)];
+    const geometry = detectGridGeometry(landscapeGrid);
+    expect(geometry).not.toBeNull();
+    expect(geometry!.cols).toBe(2);
+    expect(geometry!.rows).toBe(2);
+    expect(geometry!.confidence).toBeGreaterThanOrEqual(0.85);
+
+    const portraitPage: PageData = {
+      number: 1,
+      width: 595,
+      height: 842,
+      items: [item('1. Single column standard worksheet question?', 60, 100)],
+      text: '1. Single column standard worksheet question?',
+      hasVisualContent: false,
+    };
+    expect(detectGridGeometry([portraitPage])).toBeNull();
+  });
+
+  it('slices 2x2 pages into 4 sequential panels with isolated text and valid visual crops', async () => {
+    const pages = [make2x2SlidePage(1)];
+    const slices = sliceGridPanels(pages, 2, 2);
+    expect(slices).toHaveLength(4);
+    expect(slices[0].text).toContain('Compound interest');
+    expect(slices[0].text).not.toContain('Find the compound interest');
+    expect(slices[1].text).toContain('Q. 25');
+    expect(slices[2].text).toContain('Pascal ratio');
+    expect(slices[3].text).toContain('Multiplying factor');
+
+    const fakePdf = {
+      count: 1,
+      image: async () => 'data:image/jpeg;base64,AAAA',
+    } as any;
+    const bank = await runGridPanelsExtractor({
+      pages,
+      cols: 2,
+      rows: 2,
+      area: 'maths',
+      bankId: 'bank-grid',
+      jobId: 'job-grid',
+      pdf: fakePdf,
+      progress: () => {},
+      captureVisualCrops: true,
+    });
+    expect(bank.study.length).toBeGreaterThanOrEqual(3);
+    expect(bank.study[0].visualRegion?.bounds[2]).toBeLessThan(0.55);
+    expect(bank.questions).toHaveLength(1);
+    expect(bank.questions[0].number).toBe(25);
+    expect(bank.questions[0].questionRegion).toBeDefined();
+    expect(bank.questions[0].solutionRegion).toBeDefined();
+  });
+});

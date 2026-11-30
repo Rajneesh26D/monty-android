@@ -1,0 +1,273 @@
+import { z } from 'zod';
+import type { Area, Bank, MCQ, StudyItem } from '../../../shared/monty';
+import type { Progress } from '../../services/importer';
+import { runCustomJsonAi } from '../../services/api';
+import { loadAiVault } from '../../services/aiKeys';
+import type { PageData } from '../parser';
+import { readingText } from '../readingText';
+import type { openPdf } from '../reader';
+import { readJob, saveJob } from '../../storage/repository';
+import {
+  aiStrategyPlanSchema,
+  type AiStrategyPlan,
+  type ExtractionOptions,
+} from './types';
+
+const regionAwareOutputSchema = z.object({
+  study: z
+    .array(
+      z.object({
+        title: z.string().min(1).max(500),
+        text: z.string().max(12000),
+        hindi: z.string().max(5000).default(''),
+        page: z.number().int().positive(),
+        bounds: z
+          .tuple([
+            z.number().min(0).max(1),
+            z.number().min(0).max(1),
+            z.number().min(0).max(1),
+            z.number().min(0).max(1),
+          ])
+          .optional(),
+      }),
+    )
+    .max(100)
+    .default([]),
+  questions: z
+    .array(
+      z.object({
+        stem: z.string().min(1).max(12000),
+        passage: z.string().max(18000).default(''),
+        options: z.array(z.string().min(1).max(4000)).min(2).max(6),
+        correctIndex: z.number().int().nonnegative().default(0),
+        page: z.number().int().positive(),
+        explanation: z.string().max(4000).default(''),
+        solutionText: z.string().max(12000).optional(),
+        questionBounds: z
+          .tuple([
+            z.number().min(0).max(1),
+            z.number().min(0).max(1),
+            z.number().min(0).max(1),
+            z.number().min(0).max(1),
+          ])
+          .optional(),
+        solutionBounds: z
+          .tuple([
+            z.number().min(0).max(1),
+            z.number().min(0).max(1),
+            z.number().min(0).max(1),
+            z.number().min(0).max(1),
+          ])
+          .optional(),
+      }),
+    )
+    .max(60)
+    .default([]),
+});
+
+/**
+ * Uses the configured priority AI agent to analyze sample pages + user prompt
+ * and select the optimal extractor strategy (or configure a custom JSON extraction plan).
+ */
+export async function planPdfExtractionStrategy(options: {
+  pages: PageData[];
+  area: Area;
+  extraction: ExtractionOptions;
+  pdf: Awaited<ReturnType<typeof openPdf>>;
+  signal?: AbortSignal;
+}): Promise<AiStrategyPlan | null> {
+  const { pages, area, extraction, pdf, signal } = options;
+  const vault = await loadAiVault();
+  if (!vault.agents.some((a) => a.enabled && a.apiKey.trim())) return null;
+  const samplePages = pages.slice(0, Math.min(2, pages.length));
+  const systemPrompt = `You are a PDF layout & extractor routing agent for an Indian exam prep app (subject: ${area}).
+Inspect the sample PDF pages (text + images) and the user's extraction instructions, then pick the best strategy:
+- "grid-panels": 2x2, 2x1, or 1x2 boxed slide grids, coaching class slides, handwritten solutions beside boxed questions, or multi-panel pages where each panel should become its own card/page. Specify grid {cols, rows}.
+- "maths-worked": sequential maths MCQs with inline worked solutions or highlighted choices.
+- "standard-mcq": traditional sequential MCQ sheets with an answer key.
+- "vocab-table": tabular vocabulary lists (Word, Meaning, Hindi, Synonyms, Antonyms).
+- "idioms-columns": two-column idioms/phrases lists.
+- "passage-rc": reading comprehension passages, cloze tests, or PQRS para-jumbles with shared passages.
+- "column-notes": multi-column theory/grammar notes and rules without MCQs.
+- "ai-custom-plan": any other hybrid, mixed, diagram-heavy, or user-requested custom format.
+Return strict JSON matching: {"chosenExtractor":"...","reason":"...","grid":{"cols":2,"rows":2},"splitQuestionAndSolution":true,"attachVisualCrops":true,"outputFocus":"mixed","refinedPrompt":"concise extraction rules for chunk worker"}`;
+
+  try {
+    const sampleInputs = await Promise.all(
+      samplePages.map(async (p) => ({
+        number: p.number,
+        text: readingText(p).slice(0, 6000),
+        image: await pdf.image(p.number, undefined, 1.3),
+      })),
+    );
+    const { result } = await runCustomJsonAi({
+      taskLabel: 'Inspecting PDF layout',
+      systemPrompt,
+      userPrompt: JSON.stringify({
+        area,
+        totalPages: pages.length,
+        mode: extraction.mode,
+        userInstructions: extraction.customPrompt ?? '',
+      }),
+      pages: sampleInputs,
+      maxTokens: 2048,
+      signal,
+      validate: (raw) => aiStrategyPlanSchema.parse(raw),
+    });
+    return result;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Executes an AI-guided custom extraction plan (including Passage/RC, Column Notes,
+ * and arbitrary Custom Prompt instructions), optionally attaching normalized visual crops.
+ */
+export async function runAiGuidedExtractor(options: {
+  pages: PageData[];
+  area: Area;
+  bankId: string;
+  jobId: string;
+  strategyLabel: string;
+  customPrompt: string;
+  captureVisualCrops: boolean;
+  pdf: Awaited<ReturnType<typeof openPdf>>;
+  progress: Progress;
+  signal?: AbortSignal;
+}): Promise<Bank> {
+  const {
+    pages,
+    area,
+    bankId,
+    jobId,
+    strategyLabel,
+    customPrompt,
+    captureVisualCrops,
+    pdf,
+    progress,
+    signal,
+  } = options;
+
+  const useful = pages.filter((p) => p.text.trim().length > 20 || p.hasVisualContent);
+  const study: StudyItem[] = [];
+  const questions: MCQ[] = [];
+  const warnings: string[] = [];
+
+  const systemPrompt = `You are executing extraction strategy "${strategyLabel}" for subject "${area}".
+Extract study cards and/or interactive MCQs cleanly so they are easy to read on a mobile phone without opening the PDF.
+Preserve Hindi/Devanagari cleanly, math expressions/fractions, and shared reading passages.
+If diagrams, handwritten ink solutions, or visual boxes matter on a page, include normalized bounding boxes [left, top, right, bottom] (0.0 to 1.0) in bounds / questionBounds / solutionBounds so our app displays cropped PDF visuals right inside the card.
+${customPrompt ? `\nINSTRUCTIONS:\n${customPrompt}` : ''}
+Return strict JSON: {"study":[{"title":"...","text":"...","hindi":"","page":1,"bounds":[0,0,1,1]}],"questions":[{"stem":"...","passage":"","options":["...","..."],"correctIndex":0,"page":1,"explanation":"...","solutionText":"","questionBounds":[0,0,1,1],"solutionBounds":[0,0,1,1]}]}`;
+
+  const BATCH = 2;
+  for (let i = 0; i < useful.length; i += BATCH) {
+    if (signal?.aborted) throw new Error('Import paused. Completed pages are saved.');
+    const group = useful.slice(i, i + BATCH);
+    const cacheKey = `custom-plan-v1-${jobId}-${strategyLabel}-${group.map((p) => p.number).join('-')}`;
+    progress(
+      `Extracting (${strategyLabel}) · pages ${group.map((p) => p.number).join(', ')}`,
+      55 + Math.round(((i + group.length) / Math.max(1, useful.length)) * 40),
+    );
+
+    let result = await readJob<z.infer<typeof regionAwareOutputSchema>>(cacheKey).catch(
+      () => undefined,
+    );
+    if (!result) {
+      try {
+        const inputs = await Promise.all(
+          group.map(async (p) => ({
+            number: p.number,
+            text: readingText(p).slice(0, 24000),
+            image: await pdf.image(p.number, undefined, 1.6),
+          })),
+        );
+        const res = await runCustomJsonAi({
+          taskLabel: `Extract pages ${group.map((p) => p.number).join(', ')}`,
+          systemPrompt,
+          userPrompt: JSON.stringify({ area, pages: group.map((p) => p.number) }),
+          pages: inputs,
+          maxTokens: 10000,
+          signal,
+          validate: (raw) => regionAwareOutputSchema.parse(raw),
+        });
+        result = res.result;
+        await saveJob(cacheKey, result).catch(() => {});
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        warnings.push(
+          `Pages ${group.map((p) => p.number).join(', ')}: ${err instanceof Error ? err.message : 'Extraction failed.'}`,
+        );
+        continue;
+      }
+    }
+
+    for (const s of result.study) {
+      study.push({
+        id: `${bankId}-s${study.length + 1}`,
+        title: s.title,
+        text: s.text,
+        hindi: s.hindi,
+        page: s.page,
+        ...(captureVisualCrops
+          ? {
+              visualRegion: {
+                page: s.page,
+                bounds: s.bounds ?? [0.02, 0.02, 0.98, 0.98],
+              },
+            }
+          : {}),
+      });
+    }
+
+    for (const q of result.questions) {
+      const answerIdx = Math.min(Math.max(0, q.correctIndex), q.options.length - 1);
+      questions.push({
+        id: `${bankId}-q${questions.length + 1}`,
+        number: questions.length + 1,
+        stem: q.stem,
+        meaningHi: '',
+        passage: q.passage,
+        options: q.options.map((text, idx) => ({
+          id: String(idx),
+          label: String.fromCharCode(65 + idx),
+          text,
+        })),
+        answerId: String(answerIdx),
+        page: q.page,
+        pages: [q.page],
+        origin: 'pdf',
+        answerOrigin: 'ai',
+        evidence: q.stem.slice(0, 140),
+        explanation: q.explanation,
+        ...(q.solutionText
+          ? { sourceSolution: { text: q.solutionText, pages: [q.page] } }
+          : {}),
+        ...(captureVisualCrops && q.questionBounds
+          ? { questionRegion: { page: q.page, bounds: q.questionBounds } }
+          : {}),
+        ...(captureVisualCrops && (q.solutionBounds || q.solutionText)
+          ? {
+              solutionRegion: {
+                page: q.page,
+                bounds: q.solutionBounds ?? q.questionBounds ?? [0.02, 0.02, 0.98, 0.98],
+              },
+            }
+          : {}),
+      });
+    }
+  }
+
+  return {
+    version: 1,
+    id: bankId,
+    kind: area === 'maths' ? 'maths' : 'general',
+    study,
+    questions,
+    warnings:
+      study.length || questions.length
+        ? warnings
+        : [...warnings, 'No study cards or questions extracted. Try adding clearer instructions.'],
+  };
+}

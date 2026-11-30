@@ -6,6 +6,7 @@ import { useTestSetup } from './components/TestDuration';
 import { StudyNavigator } from './components/StudyNavigator';
 import { FolderNav } from './components/FolderNav';
 import { ResultSummaryCard } from './components/ResultSummaryCard';
+import { AgentStatusBar } from './components/AgentStatusBar';
 import { triggerHaptic } from './services/haptics';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AppHeader } from './components/AppHeader';
@@ -511,6 +512,7 @@ export default function App({
                 </button>
               </div>
               <progress max={100} value={progress.percent} />
+              <AgentStatusBar />
             </div>
           )}
           {fullQuiz ? (

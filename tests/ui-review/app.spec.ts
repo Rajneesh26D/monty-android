@@ -520,3 +520,20 @@ test('phone layout handles 135% font scale without horizontal overflow', async (
   await page.getByRole('button', { name: /^Anto \/ Syno/ }).click();
   await review(page, info, 'vocab-large-font');
 });
+
+test('Settings AI providers dropdown search and extraction prompt sheet pass layout checks', async ({
+  page,
+}, info) => {
+  await prepare(page, { surface: 'obsidian', accent: 'blue' }, 'paper', true, true);
+  await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
+  await page
+    .getByRole('dialog', { name: 'Menu', exact: true })
+    .getByRole('button', { name: 'Settings', exact: true })
+    .click();
+  await page.getByRole('button', { name: 'Add API key', exact: true }).click();
+  await page.getByRole('button', { name: 'Select AI provider', exact: true }).click();
+  await page.getByLabel('Search AI providers').fill('grok');
+  await expect(page.getByRole('option', { name: /SuperGrok/ })).toBeVisible();
+  await page.getByRole('option', { name: /SuperGrok/ }).click();
+  await review(page, info, 'settings-ai-providers');
+});

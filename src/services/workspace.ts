@@ -28,6 +28,9 @@ import { extractGeneral } from './api';
 import { recoverMaths } from './mathsRecovery';
 import type { Commit, Progress } from './importer';
 import type { GeneralOutput } from '../../shared/general';
+import type { ExtractionOptions } from '../pdf/extractors/types';
+import { detectGridGeometry, runGridPanelsExtractor } from '../pdf/extractors/gridPanels';
+import { planPdfExtractionStrategy, runAiGuidedExtractor } from '../pdf/extractors/aiPlanRunner';
 const banks = new Map<string, Bank>();
 const bankLoads = new Map<string, Promise<Bank>>();
 const repairAttempts = new Map<string, number>();
@@ -136,6 +139,7 @@ export async function addPractice(
   commit: Commit,
   progress: Progress,
   signal?: AbortSignal,
+  extraction?: ExtractionOptions,
 ) {
   if (file.size > MAX_UPLOAD_BYTES) throw new Error(UPLOAD_SIZE_ERROR);
   const bytes = new Uint8Array(await file.arrayBuffer());
@@ -169,7 +173,7 @@ export async function addPractice(
     ...s,
     monty: { ...s.monty!, attachments: { ...s.monty!.attachments, [id]: attachment } },
   }));
-  await importPractice(id, folder, current, commit, progress, signal);
+  await importPractice(id, folder, current, commit, progress, signal, extraction);
 }
 const runningImports = new Set<string>();
 export async function importPractice(
@@ -179,6 +183,7 @@ export async function importPractice(
   commit: Commit,
   progress: Progress,
   signal?: AbortSignal,
+  extraction?: ExtractionOptions,
 ) {
   if (runningImports.has(id)) throw new Error('This PDF is already being imported.');
   runningImports.add(id);
@@ -186,9 +191,9 @@ export async function importPractice(
     if (navigator.locks)
       await navigator.locks.request('monty-import-' + id, { ifAvailable: true }, async (lock) => {
         if (!lock) throw new Error('This PDF is being imported in another tab.');
-        await processPractice(id, folder, current, commit, progress, signal);
+        await processPractice(id, folder, current, commit, progress, signal, extraction);
       });
-    else await processPractice(id, folder, current, commit, progress, signal);
+    else await processPractice(id, folder, current, commit, progress, signal, extraction);
   } finally {
     runningImports.delete(id);
   }
@@ -200,6 +205,7 @@ async function processPractice(
   commit: Commit,
   progress: Progress,
   signal?: AbortSignal,
+  extraction: ExtractionOptions = { mode: 'default', captureVisualCrops: true },
 ) {
   const patch = async (update: Partial<Attachment>) =>
     commit((s) => ({
@@ -244,7 +250,70 @@ async function processPractice(
       if (n % 3 === 0) await new Promise((r) => setTimeout(r, 0));
     }
     let bank: Bank;
-    if (folder.area === 'maths') {
+    const detectedGrid = detectGridGeometry(pages);
+    const customOverride = extraction.extractorOverride;
+    const captureVisualCrops = extraction.captureVisualCrops !== false;
+
+    if (
+      customOverride === 'grid-panels' ||
+      (extraction.mode === 'default' && detectedGrid && detectedGrid.confidence >= 0.8)
+    ) {
+      const cols = detectedGrid?.cols ?? 2;
+      const rows = detectedGrid?.rows ?? 2;
+      bank = await runGridPanelsExtractor({
+        pages,
+        cols,
+        rows,
+        area: folder.area,
+        bankId,
+        jobId: id,
+        pdf,
+        progress,
+        customPrompt: extraction.customPrompt,
+        captureVisualCrops,
+        signal,
+      });
+    } else if (
+      extraction.mode === 'custom' &&
+      (customOverride === 'ai-custom-plan' ||
+        customOverride === 'passage-rc' ||
+        customOverride === 'column-notes' ||
+        (customOverride === 'auto' && extraction.customPrompt?.trim()))
+    ) {
+      progress('Inspecting PDF with AI strategy router…', 56);
+      const plan =
+        customOverride === 'auto'
+          ? await planPdfExtractionStrategy({ pages, area: folder.area, extraction, pdf, signal })
+          : null;
+      if (plan?.chosenExtractor === 'grid-panels' && plan.grid) {
+        bank = await runGridPanelsExtractor({
+          pages,
+          cols: plan.grid.cols,
+          rows: plan.grid.rows,
+          area: folder.area,
+          bankId,
+          jobId: id,
+          pdf,
+          progress,
+          customPrompt: extraction.customPrompt || plan.refinedPrompt,
+          captureVisualCrops: plan.attachVisualCrops && captureVisualCrops,
+          signal,
+        });
+      } else {
+        bank = await runAiGuidedExtractor({
+          pages,
+          area: folder.area,
+          bankId,
+          jobId: id,
+          strategyLabel: plan?.chosenExtractor ?? customOverride ?? 'ai-custom-plan',
+          customPrompt: [extraction.customPrompt, plan?.refinedPrompt].filter(Boolean).join('\n'),
+          captureVisualCrops,
+          pdf,
+          progress,
+          signal,
+        });
+      }
+    } else if (folder.area === 'maths') {
       const normal = math.finish(bankId);
       const generic = sourceQuestions.finish(bankId);
       const useGeneric = generic.questions.length > normal.questions.length;
@@ -264,9 +333,32 @@ async function processPractice(
         !useWorked &&
         !bank.questions.length &&
         (!bank.warnings.length || (!sourceQuestions.hasChoices() && !math.sourceAnswers().length))
-      )
-        bank = await generalBank(pages, folder.area, bankId, id, pdf, progress, signal);
-      else if (bank.warnings.length)
+      ) {
+        const aiPlan = await planPdfExtractionStrategy({
+          pages,
+          area: folder.area,
+          extraction,
+          pdf,
+          signal,
+        });
+        if (aiPlan?.chosenExtractor === 'grid-panels') {
+          bank = await runGridPanelsExtractor({
+            pages,
+            cols: aiPlan.grid?.cols ?? 2,
+            rows: aiPlan.grid?.rows ?? 2,
+            area: folder.area,
+            bankId,
+            jobId: id,
+            pdf,
+            progress,
+            customPrompt: aiPlan.refinedPrompt || extraction.customPrompt,
+            captureVisualCrops,
+            signal,
+          });
+        } else {
+          bank = await generalBank(pages, folder.area, bankId, id, pdf, progress, signal, extraction);
+        }
+      } else if (bank.warnings.length)
         bank = await recoverMaths(
           bank,
           useWorked ? [] : useGeneric ? sourceQuestions.sourceAnswers() : math.sourceAnswers(),
@@ -342,7 +434,32 @@ async function processPractice(
         )
       )
         bank = phrases;
-      else bank = await generalBank(pages, folder.area, bankId, id, pdf, progress, signal);
+      else {
+        const aiPlan = await planPdfExtractionStrategy({
+          pages,
+          area: folder.area,
+          extraction,
+          pdf,
+          signal,
+        });
+        if (aiPlan?.chosenExtractor === 'grid-panels') {
+          bank = await runGridPanelsExtractor({
+            pages,
+            cols: aiPlan.grid?.cols ?? 2,
+            rows: aiPlan.grid?.rows ?? 2,
+            area: folder.area,
+            bankId,
+            jobId: id,
+            pdf,
+            progress,
+            customPrompt: aiPlan.refinedPrompt || extraction.customPrompt,
+            captureVisualCrops,
+            signal,
+          });
+        } else {
+          bank = await generalBank(pages, folder.area, bankId, id, pdf, progress, signal, extraction);
+        }
+      }
     }
     await saveBank(bank);
     await commit((s) => {
@@ -394,6 +511,7 @@ async function generalBank(
   pdf: Awaited<ReturnType<typeof openPdf>>,
   progress: Progress,
   signal?: AbortSignal,
+  extraction?: ExtractionOptions,
 ): Promise<Bank> {
   const useful = pages.filter((p) => p.text.trim().length > 30 || p.hasVisualContent);
   const outputs: GeneralOutput[] = [];
@@ -412,8 +530,8 @@ async function generalBank(
       length += page.text.length;
       position++;
     }
-    const key = `general-v2-${area}-${jobId}-${chunk++}`;
-    let result = await readJob<GeneralOutput>(key);
+    const key = `general-v2-${area}-${jobId}-${extraction?.mode === 'custom' ? 'custom-' : ''}${chunk++}`;
+    let result = extraction?.forceReprocess ? undefined : await readJob<GeneralOutput>(key);
     if (!result) {
       progress(
         `Extracting study content · pages ${group.map((p) => p.number).join(', ')}`,
@@ -424,6 +542,7 @@ async function generalBank(
           {
             area,
             task: 'study',
+            customPrompt: extraction?.customPrompt,
             pages: await Promise.all(
               group.map(async (p) => ({
                 number: p.number,

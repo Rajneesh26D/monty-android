@@ -1,6 +1,16 @@
 import { aiResponseSchema, discoverySchema, type ProcessRequest } from '../../shared/validation';
 import { getToken, setToken } from '../storage/repository';
 import { mobileCloud, siteFetch } from './cloud';
+import { loadAiVault } from './aiKeys';
+import { runWithAgentFallback } from './aiOrchestrator';
+import { validateOutput } from '../../server/models';
+import { SYSTEM_PROMPT, DISCOVERY_PROMPT, ENRICH_PROMPT } from '../../server/prompt';
+import {
+  generalPrompt,
+  mathsPrompt,
+  validateGeneral,
+  validatePartialQuestions,
+} from '../../shared/ai-validators';
 // Avoid newer AbortSignal static methods: Android 7-era WebViews only have
 // AbortController and abort events. Always release the timer and listener.
 async function request(
@@ -61,43 +71,171 @@ export async function connectBackend(address: string, code: string) {
   return url;
 }
 export async function processBatch(url: string, input: ProcessRequest, signal?: AbortSignal) {
+  const vault = await loadAiVault();
+  const hasLocalAgents = vault.agents.some((a) => a.enabled && a.apiKey.trim());
+  let localError: unknown;
+  if (hasLocalAgents) {
+    try {
+      const task = input.mode === 'discover' ? DISCOVERY_PROMPT : ENRICH_PROMPT;
+      const entries = input.entries.map((e) => ({
+        candidateId: e.candidateId,
+        word: e.word,
+        context: {
+          meaningEn: e.meaningEn,
+          meaningHi: e.meaningHi,
+          synonyms: e.synonyms.map((r) => r.term),
+          antonyms: e.antonyms.map((r) => r.term),
+        },
+        missing: (
+          ['meaningEn', 'meaningHi', 'mnemonic', 'example', 'synonyms', 'antonyms'] as const
+        ).filter((k) => !e[k].length),
+      }));
+      const pages = input.pages.map(({ number, text, image }) => ({ number, text, image }));
+      const { result, modelUsed } = await runWithAgentFallback({
+        taskLabel: input.mode === 'discover' ? 'Discover vocabulary' : 'Enrich vocabulary',
+        systemPrompt: SYSTEM_PROMPT + '\n' + task,
+        userPrompt: JSON.stringify(
+          input.mode === 'discover' ? { pages: input.pages.map(({ number, text }) => ({ number, text })) } : { entries },
+        ),
+        pages,
+        signal,
+        validate: (raw) => validateOutput(raw, input),
+      });
+      return input.mode === 'discover'
+        ? discoverySchema.parse(result)
+        : aiResponseSchema.parse({ ...result, model: modelUsed });
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      localError = err;
+    }
+  }
   if (import.meta.env.VITE_HOSTED === 'true' || mobileCloud) {
-    const json = await request('/api/process', input, {}, 330000, signal);
-    return input.mode === 'discover' ? discoverySchema.parse(json) : aiResponseSchema.parse(json);
+    try {
+      const json = await request('/api/process', input, {}, 330000, signal);
+      return input.mode === 'discover' ? discoverySchema.parse(json) : aiResponseSchema.parse(json);
+    } catch (backendError) {
+      throw localError ?? backendError;
+    }
   }
   const token = await getToken();
-  if (!url || !token)
+  if (!url || !token) {
+    if (localError) throw localError;
     throw new Error(
-      'Saved on this device. Connect the free backend in Settings to fill missing information.',
+      'Add an AI API key in Settings → AI Providers, or connect the free backend to fill missing information.',
     );
-  const json = await request(
-    normalizeBackend(url) + '/process',
-    input,
-    { Authorization: `Bearer ${token}` },
-    330000,
-    signal,
-  );
-  return input.mode === 'discover' ? discoverySchema.parse(json) : aiResponseSchema.parse(json);
+  }
+  try {
+    const json = await request(
+      normalizeBackend(url) + '/process',
+      input,
+      { Authorization: `Bearer ${token}` },
+      330000,
+      signal,
+    );
+    return input.mode === 'discover' ? discoverySchema.parse(json) : aiResponseSchema.parse(json);
+  } catch (backendError) {
+    throw localError ?? backendError;
+  }
 }
 
 export async function extractGeneral(
-  input: import('../../shared/general').GeneralRequest,
+  input: import('../../shared/general').GeneralRequest & { customPrompt?: string },
   signal?: AbortSignal,
 ) {
-  if (import.meta.env.VITE_OFFLINE === 'true')
+  const { customPrompt, ...payload } = input;
+  const vault = await loadAiVault();
+  const hasLocalAgents = vault.agents.some((a) => a.enabled && a.apiKey.trim());
+  let localError: unknown;
+  if (hasLocalAgents) {
+    try {
+      const system = customPrompt?.trim()
+        ? `${generalPrompt}\n\nADDITIONAL USER INSTRUCTIONS:\n${customPrompt.trim()}`
+        : generalPrompt;
+      const { result } = await runWithAgentFallback({
+        taskLabel: `Extract ${payload.area} content`,
+        systemPrompt: system,
+        userPrompt: JSON.stringify({ area: payload.area }),
+        pages: payload.pages,
+        maxTokens: 10000,
+        signal,
+        validate: (raw) => validateGeneral(raw, payload),
+      });
+      return result;
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      localError = err;
+    }
+  }
+  if (import.meta.env.VITE_OFFLINE === 'true') {
+    if (localError) throw localError;
     throw new Error(
-      'AI importing needs the online app. Your existing questions and quizzes work offline.',
+      'Add an AI API key in Settings → AI Providers, or use the online app to extract PDFs.',
     );
-  const json = await request('/api/extract', input, {}, 180000, signal);
-  const { generalOutputSchema } = await import('../../shared/general');
-  return generalOutputSchema.parse(json);
+  }
+  try {
+    const json = await request('/api/extract', payload, {}, 180000, signal);
+    const { generalOutputSchema } = await import('../../shared/general');
+    return generalOutputSchema.parse(json);
+  } catch (backendError) {
+    throw localError ?? backendError;
+  }
 }
 
 export async function extractMaths(
   input: import('../../shared/maths-extraction').MathsRequest,
   signal?: AbortSignal,
 ) {
-  const json = await request('/api/extract', input, {}, 150000, signal);
-  const { mathsOutputSchema } = await import('../../shared/maths-extraction');
-  return mathsOutputSchema.parse(json);
+  const vault = await loadAiVault();
+  const hasLocalAgents = vault.agents.some((a) => a.enabled && a.apiKey.trim());
+  let localError: unknown;
+  if (hasLocalAgents) {
+    try {
+      const { pages, ...metadata } = input;
+      const { result } = await runWithAgentFallback({
+        taskLabel: 'Recover maths questions',
+        systemPrompt: mathsPrompt,
+        userPrompt: JSON.stringify(metadata),
+        pages,
+        maxTokens: 10000,
+        signal,
+        validate: (raw) => validatePartialQuestions(raw, input),
+      });
+      return result;
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      localError = err;
+    }
+  }
+  try {
+    const json = await request('/api/extract', input, {}, 150000, signal);
+    const { mathsOutputSchema } = await import('../../shared/maths-extraction');
+    return mathsOutputSchema.parse(json);
+  } catch (backendError) {
+    throw localError ?? backendError;
+  }
+}
+
+/**
+ * Runs an arbitrary validated JSON AI prompt through configured user agents in priority order,
+ * with automatic timeout, retry-once, fallback cascade, and optional connected-backend fallback.
+ */
+export async function runCustomJsonAi<T>(options: {
+  taskLabel: string;
+  systemPrompt: string;
+  userPrompt: string;
+  pages?: { number: number; text?: string; image?: string }[];
+  maxTokens?: number;
+  validate: (raw: unknown) => T;
+  signal?: AbortSignal;
+}): Promise<{ result: T; agentLabel: string; modelUsed: string }> {
+  const { result, agentLabel, modelUsed } = await runWithAgentFallback({
+    taskLabel: options.taskLabel,
+    systemPrompt: options.systemPrompt,
+    userPrompt: options.userPrompt,
+    pages: options.pages,
+    maxTokens: options.maxTokens ?? 8000,
+    signal: options.signal,
+    validate: (raw) => options.validate(raw),
+  });
+  return { result, agentLabel, modelUsed };
 }

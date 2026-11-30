@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { MCQ } from '../../shared/monty';
 import { workedSolutionImages } from '../services/workedSolutionImage';
+import { PdfCropImage } from './PdfCropImage';
 import { RichText } from './RichText';
 
 export function WorkedSolution({
@@ -67,6 +68,20 @@ export function WorkedSolution({
             </div>
             <div className="worked-solution-scroll">{figures}</div>
           </dialog>
+        </>
+      ) : question.solutionRegion ? (
+        <>
+          <PdfCropImage
+            region={question.solutionRegion}
+            attachmentId={attachmentId}
+            itemKeyPrefix={question.id}
+            alt={`Worked solution for question ${question.number}`}
+            caption={`PDF page ${question.solutionRegion.page}`}
+          />
+          <details>
+            <summary>Read solution notes</summary>
+            {text}
+          </details>
         </>
       ) : (
         <>

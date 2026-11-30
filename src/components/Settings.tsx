@@ -11,6 +11,7 @@ import { Updates } from './Updates';
 import { cloudEnabled, mobileCloud } from '../services/cloud';
 import { CloudSettings } from './CloudSettings';
 import { getHapticsEnabled, setHapticsEnabled, triggerHaptic } from '../services/haptics';
+import { AiProvidersSettings } from './AiProvidersSettings';
 export function Settings({
   state,
   onUpdate,
@@ -69,6 +70,7 @@ export function Settings({
           </label>
         </div>
       </section>
+      <AiProvidersSettings notify={notify} />
       {cloudEnabled && <CloudSettings notify={notify} />}
       {androidUpdates && <Updates />}
       <section className="panel">
@@ -232,8 +234,8 @@ export function Settings({
       </p>
       <div className="settings-build-meta" aria-label="App build info">
         <span>
-          Monty v{typeof __MONTY_VERSION__ !== 'undefined' ? __MONTY_VERSION__ : '2.3.0'} (build{' '}
-          {typeof __MONTY_BUILD__ !== 'undefined' ? __MONTY_BUILD__ : 20300})
+          Monty v{typeof __MONTY_VERSION__ !== 'undefined' ? __MONTY_VERSION__ : '2.4.0'} (build{' '}
+          {typeof __MONTY_BUILD__ !== 'undefined' ? __MONTY_BUILD__ : 20400})
         </span>
         <span>commit {typeof __MONTY_COMMIT__ !== 'undefined' ? __MONTY_COMMIT__ : 'local'}</span>
       </div>

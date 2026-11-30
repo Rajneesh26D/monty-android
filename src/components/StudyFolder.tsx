@@ -5,6 +5,9 @@ import { useTestSetup } from './TestDuration';
 import { StudyNavigator } from './StudyNavigator';
 import { FolderNav } from './FolderNav';
 import { ResultSummaryCard } from './ResultSummaryCard';
+import { AgentStatusBar } from './AgentStatusBar';
+import { PdfImportSheet } from './PdfImportSheet';
+import type { ExtractionOptions } from '../pdf/extractors/types';
 import { triggerHaptic } from '../services/haptics';
 import { PdfCard } from './PdfCard';
 import { StudyContent } from './StudyContent';
@@ -26,6 +29,7 @@ import {
   ClipboardList,
   StickyNote,
   BarChart3,
+  Wand2,
 } from 'lucide-react';
 import type { State } from '../../shared/types';
 import { uid } from '../../shared/types';
@@ -79,7 +83,12 @@ export function StudyFolder({
     [mathSaved, setMathSaved] = useState(false),
     [selection, setSelection] = useState<string[]>([]),
     [bookmarkSource, setBookmarkSource] = useState(false),
-    [limit, setLimit] = useState(30);
+    [limit, setLimit] = useState(30),
+    [slideDeckMode, setSlideDeckMode] = useState(false),
+    [slideIndex, setSlideIndex] = useState(0),
+    [promptSheetOpen, setPromptSheetOpen] = useState(false),
+    [reextractTarget, setReextractTarget] = useState<Attachment | null>(null);
+  const pendingExtraction = useRef<ExtractionOptions>({ mode: 'default', captureVisualCrops: true });
   const [quizSource, setQuizSource] = useState<{
     key: string;
     questions: MCQ[];
@@ -231,9 +240,10 @@ export function StudyFolder({
     onBack();
     return true;
   });
-  async function run(file?: File, id?: string) {
+  async function run(file?: File, id?: string, options?: ExtractionOptions) {
     if (controller.current) return;
     controller.current = new AbortController();
+    const opts = options ?? pendingExtraction.current;
     try {
       if (file)
         await addPractice(
@@ -243,6 +253,7 @@ export function StudyFolder({
           commit,
           (message, percent) => setProgress({ message, percent }),
           controller.current.signal,
+          opts,
         );
       else if (id)
         await importPractice(
@@ -252,6 +263,7 @@ export function StudyFolder({
           commit,
           (message, percent) => setProgress({ message, percent }),
           controller.current.signal,
+          opts,
         );
     } catch (e) {
       notify(e instanceof Error ? e.message : 'Import interrupted.');
@@ -593,6 +605,7 @@ export function StudyFolder({
             </button>
           </div>
           <progress max={100} value={progress.percent} />
+          <AgentStatusBar />
         </div>
       )}
       <div className="folder-content">
@@ -635,36 +648,108 @@ export function StudyFolder({
               )}
               {(studyMode || !bank.questions.length) && bank.study.length > 0 ? (
                 <>
-                  <StudyNavigator
-                    key={bank.id}
-                    ids={bank.study.map((item) => item.id)}
-                    onReveal={(index) => setLimit((old) => Math.max(old, index + 1))}
-                  />
-                  <div className="word-grid">
-                    {bank.study.slice(0, limit).map((item) => {
-                      const ref = questionRef(bank.id, item.id, bank.kind !== 'idioms'),
-                        saved = refs.includes(ref);
+                  <div className="slide-deck-controls">
+                    <div className="segmented" aria-label="Study layout">
+                      <button
+                        type="button"
+                        className={!slideDeckMode ? 'selected' : ''}
+                        onClick={() => setSlideDeckMode(false)}
+                      >
+                        All cards ({bank.study.length})
+                      </button>
+                      <button
+                        type="button"
+                        className={slideDeckMode ? 'selected' : ''}
+                        onClick={() => {
+                          setSlideIndex(0);
+                          setSlideDeckMode(true);
+                        }}
+                      >
+                        Page-by-page slides
+                      </button>
+                    </div>
+                  </div>
+                  {slideDeckMode ? (
+                    (() => {
+                      const idx = Math.min(slideIndex, bank.study.length - 1);
+                      const item = bank.study[idx];
+                      const ref = questionRef(bank.id, item.id, bank.kind !== 'idioms');
+                      const saved = refs.includes(ref);
                       return (
-                        <article className="word-card" data-study-id={item.id} key={item.id}>
-                          <div className="card-heading">
-                            <h2>{item.title}</h2>
+                        <div className="slide-deck-view">
+                          <article className="word-card slide-card" data-study-id={item.id} key={item.id}>
+                            <div className="card-heading">
+                              <h2>{item.title}</h2>
+                              <button
+                                className="icon-button bookmark"
+                                aria-label={saved ? 'Remove bookmark' : 'Bookmark study card'}
+                                onClick={() => toggle(ref)}
+                              >
+                                <Bookmark size={21} fill={saved ? 'currentColor' : 'none'} />
+                              </button>
+                            </div>
+                            <StudyContent item={item} sourceDocumentId={selected.id} />
+                          </article>
+                          <div className="question-nav slide-deck-pager">
                             <button
-                              className="icon-button bookmark"
-                              aria-label={saved ? 'Remove bookmark' : 'Bookmark study card'}
-                              onClick={() => toggle(ref)}
+                              type="button"
+                              className="secondary"
+                              disabled={idx === 0}
+                              onClick={() => setSlideIndex((i) => Math.max(0, i - 1))}
                             >
-                              <Bookmark size={21} fill={saved ? 'currentColor' : 'none'} />
+                              <ArrowLeft size={16} /> Prev slide
+                            </button>
+                            <span className="slide-counter">
+                              {idx + 1} / {bank.study.length}
+                            </span>
+                            <button
+                              type="button"
+                              className="primary"
+                              disabled={idx >= bank.study.length - 1}
+                              onClick={() =>
+                                setSlideIndex((i) => Math.min(bank.study.length - 1, i + 1))
+                              }
+                            >
+                              Next slide <ArrowRight size={16} />
                             </button>
                           </div>
-                          <StudyContent item={item} sourceDocumentId={selected.id} />
-                        </article>
+                        </div>
                       );
-                    })}
-                  </div>
-                  {bank.study.length > limit && (
-                    <button className="secondary full" onClick={() => setLimit((n) => n + 30)}>
-                      Show more
-                    </button>
+                    })()
+                  ) : (
+                    <>
+                      <StudyNavigator
+                        key={bank.id}
+                        ids={bank.study.map((item) => item.id)}
+                        onReveal={(index) => setLimit((old) => Math.max(old, index + 1))}
+                      />
+                      <div className="word-grid">
+                        {bank.study.slice(0, limit).map((item) => {
+                          const ref = questionRef(bank.id, item.id, bank.kind !== 'idioms'),
+                            saved = refs.includes(ref);
+                          return (
+                            <article className="word-card" data-study-id={item.id} key={item.id}>
+                              <div className="card-heading">
+                                <h2>{item.title}</h2>
+                                <button
+                                  className="icon-button bookmark"
+                                  aria-label={saved ? 'Remove bookmark' : 'Bookmark study card'}
+                                  onClick={() => toggle(ref)}
+                                >
+                                  <Bookmark size={21} fill={saved ? 'currentColor' : 'none'} />
+                                </button>
+                              </div>
+                              <StudyContent item={item} sourceDocumentId={selected.id} />
+                            </article>
+                          );
+                        })}
+                      </div>
+                      {bank.study.length > limit && (
+                        <button className="secondary full" onClick={() => setLimit((n) => n + 30)}>
+                          Show more
+                        </button>
+                      )}
+                    </>
                   )}
                 </>
               ) : (
@@ -683,13 +768,26 @@ export function StudyFolder({
             <>
               <div className="page-heading">
                 <h1>Practice</h1>
-                <button
-                  className="primary"
-                  disabled={!!progress}
-                  onClick={() => upload.current?.click()}
-                >
-                  <Plus size={17} /> Add PDF
-                </button>
+                <div className="page-heading-actions">
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={!!progress}
+                    onClick={() => setPromptSheetOpen(true)}
+                  >
+                    <Wand2 size={16} /> With prompt
+                  </button>
+                  <button
+                    className="primary"
+                    disabled={!!progress}
+                    onClick={() => {
+                      pendingExtraction.current = { mode: 'default', captureVisualCrops: true };
+                      upload.current?.click();
+                    }}
+                  >
+                    <Plus size={17} /> Add PDF
+                  </button>
+                </div>
               </div>
               <input
                 ref={upload}
@@ -797,6 +895,14 @@ export function StudyFolder({
                           Resume import
                         </button>
                       )}
+                      <button
+                        type="button"
+                        className="text-button"
+                        disabled={!!progress}
+                        onClick={() => setReextractTarget(file)}
+                      >
+                        <Wand2 size={14} /> Re-extract
+                      </button>
                     </div>
                   </PdfCard>
                 ))}
@@ -987,6 +1093,27 @@ export function StudyFolder({
         onSelect={(key) => {
           triggerHaptic('light');
           navigate(key as typeof tab);
+        }}
+      />
+      <PdfImportSheet
+        open={promptSheetOpen || !!reextractTarget}
+        fileNames={reextractTarget ? [reextractTarget.name] : ['Selected PDF']}
+        areaLabel={folder.name}
+        isReextract={!!reextractTarget}
+        onClose={() => {
+          setPromptSheetOpen(false);
+          setReextractTarget(null);
+        }}
+        onConfirm={(opts) => {
+          const target = reextractTarget;
+          setPromptSheetOpen(false);
+          setReextractTarget(null);
+          if (target) {
+            void run(undefined, target.id, { ...opts, forceReprocess: true });
+          } else {
+            pendingExtraction.current = opts;
+            upload.current?.click();
+          }
         }}
       />
       {review && bank && bank.id === review.bankId && (

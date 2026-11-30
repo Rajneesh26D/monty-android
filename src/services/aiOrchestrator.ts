@@ -1,0 +1,203 @@
+import {
+  getProviderSpec,
+  isModelVisionCapable,
+  type ProviderId,
+} from '../../shared/ai-providers';
+import { loadAiVault, sortAgents, type ConfiguredAgent } from './aiKeys';
+import {
+  invokeProviderOnce,
+  listOpenRouterFreeModels,
+  ProviderCallError,
+  type AiPageInput,
+} from './aiTransport';
+
+export interface AgentAttemptLog {
+  agentLabel: string;
+  providerId: ProviderId;
+  model: string;
+  attempt: number;
+  status: 'ok' | 'failed' | 'retrying' | 'skipped';
+  detail?: string;
+}
+
+export interface AgentStatusEvent {
+  active: boolean;
+  taskLabel: string;
+  providerId?: ProviderId;
+  agentLabel?: string;
+  model?: string;
+  phase: 'running' | 'retrying' | 'switched' | 'succeeded' | 'failed';
+  message: string;
+  attempt: number;
+  maxAttempts: number;
+  history: AgentAttemptLog[];
+}
+
+export class AggregateAgentError extends Error {
+  constructor(
+    message: string,
+    public history: AgentAttemptLog[],
+  ) {
+    super(message);
+  }
+}
+
+const statusListeners = new Set<(event: AgentStatusEvent) => void>();
+let latestStatus: AgentStatusEvent | null = null;
+
+export function subscribeAgentStatus(listener: (event: AgentStatusEvent) => void): () => void {
+  statusListeners.add(listener);
+  if (latestStatus) listener(latestStatus);
+  return () => statusListeners.delete(listener);
+}
+
+export function emitAgentStatus(event: AgentStatusEvent | null): void {
+  latestStatus = event;
+  if (!event) return;
+  for (const listener of statusListeners) listener(event);
+}
+
+async function resolveCandidateModels(agent: ConfiguredAgent, visionNeeded: boolean): Promise<string[]> {
+  const spec = getProviderSpec(agent.providerId);
+  if (spec.id === 'openrouter' && (agent.model === 'auto:free' || agent.model === 'auto')) {
+    return listOpenRouterFreeModels(visionNeeded);
+  }
+  return [agent.model || spec.defaultModel];
+}
+
+/**
+ * Executes an AI task across configured user agents strictly in priority order
+ * (Gemini -> OpenAI -> Anthropic -> xAI -> GitHub Copilot -> OpenRouter -> OpenCode -> others).
+ * Retries once on transient errors/timeouts before switching to the next agent.
+ */
+export async function runWithAgentFallback<T>(options: {
+  taskLabel: string;
+  systemPrompt: string;
+  userPrompt: string;
+  pages?: AiPageInput[];
+  maxTokens?: number;
+  requireJson?: boolean;
+  validate: (raw: unknown, rawText: string) => T;
+  signal?: AbortSignal;
+  agentsOverride?: ConfiguredAgent[];
+  timeoutMsOverride?: number;
+}): Promise<{ result: T; agentLabel: string; modelUsed: string; history: AgentAttemptLog[] }> {
+  const vault = await loadAiVault();
+  const agents = sortAgents((options.agentsOverride ?? vault.agents).filter((a) => a.enabled && a.apiKey.trim()));
+  const timeoutMs = options.timeoutMsOverride ?? vault.prefs.timeoutSeconds * 1000;
+  const maxAttemptsPerModel = vault.prefs.retryOnce ? 2 : 1;
+  const pages = options.pages ?? [];
+  const visionNeeded = pages.some((p) => !!p.image);
+  const history: AgentAttemptLog[] = [];
+
+  for (const agent of agents) {
+    if (options.signal?.aborted) throw new Error('Operation paused by user.');
+    const spec = getProviderSpec(agent.providerId);
+    const models = await resolveCandidateModels(agent, visionNeeded);
+
+    for (const model of models) {
+      if (options.signal?.aborted) throw new Error('Operation paused by user.');
+      if (visionNeeded && !isModelVisionCapable(spec, model)) {
+        history.push({
+          agentLabel: agent.label,
+          providerId: agent.providerId,
+          model,
+          attempt: 0,
+          status: 'skipped',
+          detail: 'Model does not support page images',
+        });
+        continue;
+      }
+
+      for (let attempt = 1; attempt <= maxAttemptsPerModel; attempt++) {
+        emitAgentStatus({
+          active: true,
+          taskLabel: options.taskLabel,
+          providerId: agent.providerId,
+          agentLabel: agent.label,
+          model,
+          phase: attempt > 1 ? 'retrying' : history.length ? 'switched' : 'running',
+          message:
+            attempt > 1
+              ? `${agent.label} (${model}) retrying (${attempt}/${maxAttemptsPerModel})…`
+              : `${history.length ? 'Switched to ' : 'Using '}${agent.label} (${model})`,
+          attempt,
+          maxAttempts: maxAttemptsPerModel,
+          history: [...history],
+        });
+
+        try {
+          const res = await invokeProviderOnce({
+            agent,
+            modelOverride: model,
+            systemPrompt: options.systemPrompt,
+            userPrompt: options.userPrompt,
+            pages,
+            maxTokens: options.maxTokens,
+            requireJson: options.requireJson,
+            timeoutMs,
+            signal: options.signal,
+          });
+          const validated = options.validate(res.json ?? res.rawText, res.rawText);
+          history.push({
+            agentLabel: agent.label,
+            providerId: agent.providerId,
+            model: res.modelUsed,
+            attempt,
+            status: 'ok',
+            detail: `${res.latencyMs}ms`,
+          });
+          emitAgentStatus({
+            active: false,
+            taskLabel: options.taskLabel,
+            providerId: agent.providerId,
+            agentLabel: agent.label,
+            model: res.modelUsed,
+            phase: 'succeeded',
+            message: `${agent.label} (${res.modelUsed}) succeeded in ${res.latencyMs}ms`,
+            attempt,
+            maxAttempts: maxAttemptsPerModel,
+            history: [...history],
+          });
+          return {
+            result: validated,
+            agentLabel: agent.label,
+            modelUsed: res.modelUsed,
+            history,
+          };
+        } catch (err) {
+          if (options.signal?.aborted) throw err;
+          const msg = err instanceof Error ? err.message : 'Unknown error';
+          const isAuth = err instanceof ProviderCallError && err.kind === 'auth';
+          history.push({
+            agentLabel: agent.label,
+            providerId: agent.providerId,
+            model,
+            attempt,
+            status: attempt < maxAttemptsPerModel && !isAuth ? 'retrying' : 'failed',
+            detail: msg,
+          });
+          if (isAuth || attempt >= maxAttemptsPerModel) break;
+          await new Promise((r) => setTimeout(r, 1200));
+        }
+      }
+    }
+  }
+
+  const summary = history.length
+    ? history
+        .filter((h) => h.status === 'failed')
+        .map((h) => `${h.agentLabel} (${h.model}): ${h.detail}`)
+        .join(' | ')
+    : 'No enabled AI API keys configured.';
+  emitAgentStatus({
+    active: false,
+    taskLabel: options.taskLabel,
+    phase: 'failed',
+    message: summary,
+    attempt: 0,
+    maxAttempts: maxAttemptsPerModel,
+    history,
+  });
+  throw new AggregateAgentError(summary, history);
+}

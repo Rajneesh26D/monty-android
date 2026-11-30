@@ -1,0 +1,401 @@
+import { z } from 'zod';
+import type { Area, Bank, MCQ, PdfRegion, StudyItem } from '../../../shared/monty';
+import type { Progress } from '../../services/importer';
+import { runCustomJsonAi } from '../../services/api';
+import { linesOf, type PageData } from '../parser';
+import { readingText } from '../readingText';
+import type { openPdf } from '../reader';
+import { readJob, saveJob } from '../../storage/repository';
+
+export interface PanelSlice {
+  index: number;
+  page: number;
+  row: number;
+  col: number;
+  region: PdfRegion;
+  text: string;
+}
+
+export interface GridGeometry {
+  cols: number;
+  rows: number;
+  confidence: number;
+  reason: string;
+}
+
+const panelAiResponseSchema = z.object({
+  panels: z
+    .array(
+      z.object({
+        panelIndex: z.number().int().positive(),
+        kind: z.enum(['study', 'mcq', 'skip']),
+        title: z.string().max(400).default(''),
+        summary: z.string().max(12000).default(''),
+        hindi: z.string().max(5000).default(''),
+        questionNumber: z.number().int().positive().optional(),
+        stem: z.string().max(12000).default(''),
+        options: z.array(z.string().max(2000)).max(6).default([]),
+        correctIndex: z.number().int().min(0).max(5).optional(),
+        explanation: z.string().max(4000).default(''),
+        solutionText: z.string().max(12000).default(''),
+        solutionSide: z.enum(['left', 'right', 'top', 'bottom', 'full']).default('left'),
+      }),
+    )
+    .max(20),
+});
+
+/**
+ * Inspects spatial text distribution and repeated slide markers across sample pages
+ * to detect 2x2 (4-panel) or 2x1 / 1x2 multi-box PDFs like coaching slide exports.
+ */
+export function detectGridGeometry(pages: PageData[]): GridGeometry | null {
+  const sample = pages.slice(0, Math.min(8, pages.length)).filter((p) => p.items.length > 0 || p.hasVisualContent);
+  if (!sample.length) return null;
+
+  let fourQuadrantPages = 0;
+  let twoColLandscapePages = 0;
+  let repeatedFooterHits = 0;
+
+  for (const page of sample) {
+    const w = Math.max(1, page.width);
+    const h = Math.max(1, page.height);
+    const landscape = w > h * 1.12;
+    const quadrants = [false, false, false, false];
+    const halvesX = [false, false];
+
+    for (const item of page.items) {
+      if (!item.text.trim()) continue;
+      const cx = (item.x + item.width / 2) / w;
+      const cy = item.y / h;
+      const qx = cx < 0.5 ? 0 : 1;
+      const qy = cy < 0.5 ? 0 : 1;
+      quadrants[qy * 2 + qx] = true;
+      halvesX[qx] = true;
+    }
+
+    const qCount = quadrants.filter(Boolean).length;
+    if (landscape && qCount >= 3) fourQuadrantPages++;
+    else if (landscape && halvesX[0] && halvesX[1]) twoColLandscapePages++;
+
+    // Detect repeated footer/watermark labels or 4 slide numbers (`1 2 / 3 4`) on one page.
+    const counts = new Map<string, number>();
+    for (const line of linesOf(page.items)) {
+      const normalized = line.trim().toLowerCase();
+      if (normalized.length >= 6 && normalized.length <= 45)
+        counts.set(normalized, (counts.get(normalized) ?? 0) + 1);
+    }
+    if ([...counts.values()].some((c) => c >= 3)) repeatedFooterHits++;
+  }
+
+  if (
+    fourQuadrantPages >= Math.max(1, Math.ceil(sample.length * 0.45)) ||
+    (repeatedFooterHits >= 1 && fourQuadrantPages >= 1)
+  ) {
+    return {
+      cols: 2,
+      rows: 2,
+      confidence: repeatedFooterHits > 0 ? 0.95 : 0.85,
+      reason: 'Detected 2x2 slide grid panels per landscape page',
+    };
+  }
+
+  if (twoColLandscapePages >= Math.max(2, Math.ceil(sample.length * 0.6))) {
+    return {
+      cols: 2,
+      rows: 1,
+      confidence: 0.72,
+      reason: 'Detected side-by-side 2-panel landscape layout',
+    };
+  }
+
+  return null;
+}
+
+/** Slices every page into normalized `[left, top, right, bottom]` panels in sequential reading order. */
+export function sliceGridPanels(pages: PageData[], cols: number, rows: number): PanelSlice[] {
+  const panels: PanelSlice[] = [];
+  let seq = 1;
+  const padX = 0.015;
+  const padY = 0.015;
+
+  for (const page of pages) {
+    const w = Math.max(1, page.width);
+    const h = Math.max(1, page.height);
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const rawL = c / cols;
+        const rawR = (c + 1) / cols;
+        const rawT = r / rows;
+        const rawB = (r + 1) / rows;
+        const region: PdfRegion = {
+          page: page.number,
+          bounds: [
+            Math.max(0, rawL + (c === 0 ? 0.02 : padX)),
+            Math.max(0, rawT + (r === 0 ? 0.02 : padY)),
+            Math.min(1, rawR - (c === cols - 1 ? 0.02 : padX)),
+            Math.min(1, rawB - (r === rows - 1 ? 0.02 : padY)),
+          ],
+        };
+
+        const boxItems = page.items.filter((item) => {
+          const cx = (item.x + item.width * 0.5) / w;
+          const cy = item.y / h;
+          return cx >= rawL && cx <= rawR && cy >= rawT && cy <= rawB;
+        });
+        const text = readingText({
+          ...page,
+          items: boxItems,
+          text: linesOf(boxItems).join('\n'),
+        }).trim();
+
+        if (!text && !page.hasVisualContent) continue;
+        panels.push({
+          index: seq++,
+          page: page.number,
+          row: r,
+          col: c,
+          region,
+          text,
+        });
+      }
+    }
+  }
+  return panels;
+}
+
+function deriveSolutionSubRegion(
+  panel: PdfRegion,
+  side: 'left' | 'right' | 'top' | 'bottom' | 'full',
+): PdfRegion {
+  const [l, t, r, b] = panel.bounds;
+  const w = r - l;
+  const h = b - t;
+  if (side === 'left') return { page: panel.page, bounds: [l, t, l + w * 0.58, b] };
+  if (side === 'right') return { page: panel.page, bounds: [l + w * 0.42, t, r, b] };
+  if (side === 'top') return { page: panel.page, bounds: [l, t, r, t + h * 0.58] };
+  if (side === 'bottom') return { page: panel.page, bounds: [l, t + h * 0.42, r, b] };
+  return panel;
+}
+
+function localFallbackPanelItem(panel: PanelSlice, bankId: string): { study?: StudyItem; mcq?: MCQ } {
+  const qMatch = panel.text.match(/(?:^|\n)\s*Q\.?\s*(\d{1,4})\b/i);
+  const choiceMatches = [...panel.text.matchAll(/(?:^|\n)\s*([a-dA-D])[.)]\s+([^\n]+)/g)];
+  if (choiceMatches.length >= 2) {
+    const number = qMatch ? Number(qMatch[1]) : panel.index;
+    const stemPart = panel.text
+      .slice(0, choiceMatches[0].index)
+      .replace(/Q\.?\s*\d{1,4}/i, '')
+      .trim();
+    const options = choiceMatches.slice(0, 4).map((m, idx) => ({
+      id: String(idx),
+      label: String.fromCharCode(65 + idx),
+      text: m[2].trim(),
+    }));
+    return {
+      mcq: {
+        id: `${bankId}-q${panel.index}`,
+        number,
+        stem: stemPart || `Slide ${panel.index} Question ${number}`,
+        meaningHi: '',
+        passage: '',
+        options,
+        answerId: '0',
+        page: panel.page,
+        pages: [panel.page],
+        origin: 'pdf',
+        answerOrigin: 'pdf',
+        evidence: stemPart.slice(0, 120) || `Panel ${panel.index}`,
+        explanation: 'Extracted directly from slide box. Open slide view if handwritten notes are attached.',
+        questionRegion: panel.region,
+        solutionRegion: panel.region,
+        sourceSolution: {
+          text: `See slide box ${panel.index} on PDF page ${panel.page}.`,
+          pages: [panel.page],
+        },
+      },
+    };
+  }
+
+  const lines = panel.text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const title = lines[0]?.slice(0, 80) || `Slide ${panel.index}`;
+  const body = lines.slice(1).join('\n') || panel.text || `Slide panel ${panel.index} from page ${panel.page}`;
+  return {
+    study: {
+      id: `${bankId}-s${panel.index}`,
+      title,
+      text: body,
+      hindi: '',
+      page: panel.page,
+      visualRegion: panel.region,
+      panelIndex: panel.index,
+    },
+  };
+}
+
+/**
+ * Extracts multi-panel grid PDFs cleanly: every panel becomes its own mobile-ready study slide card
+ * or interactive MCQ with cropped question/handwritten-solution visual regions.
+ */
+export async function runGridPanelsExtractor(options: {
+  pages: PageData[];
+  cols: number;
+  rows: number;
+  area: Area;
+  bankId: string;
+  jobId: string;
+  pdf: Awaited<ReturnType<typeof openPdf>>;
+  progress: Progress;
+  customPrompt?: string;
+  captureVisualCrops?: boolean;
+  signal?: AbortSignal;
+}): Promise<Bank> {
+  const {
+    pages,
+    cols,
+    rows,
+    area,
+    bankId,
+    jobId,
+    pdf,
+    progress,
+    customPrompt,
+    captureVisualCrops = true,
+    signal,
+  } = options;
+
+  const panels = sliceGridPanels(pages, cols, rows);
+  const study: StudyItem[] = [];
+  const questions: MCQ[] = [];
+  const warnings: string[] = [];
+
+  const systemPrompt = `You extract individual slide panels cropped from a ${cols}x${rows} lecture/practice PDF (${area}).
+Each image + text represents ONE standalone rectangular slide box (numbered panelIndex).
+Classify each panel carefully:
+- If the box contains an objective question with options (a/b/c/d or A/B/C/D): set kind:"mcq", extract the full clean bilingual stem (English & Hindi if present), clean option texts without "a)" prefix, determine correctIndex (look for tick marks ✓, underlines, circles, or solve accurately if unmarked), set solutionSide ("left" if handwritten solution is on the left side of the box, "right" if on the right, "full" if mixed), and transcribe any handwritten/printed steps cleanly in solutionText + explanation.
+- If the box is a concept explanation, formula sheet, title card, diagram, or worked example without multiple-choice options: set kind:"study", write a clear title, readable summary of text/formulas/examples, and hindi summary if Hindi appears.
+- Skip only blank/empty boxes (kind:"skip").
+${customPrompt ? `\nUSER CUSTOM INSTRUCTIONS:\n${customPrompt}\n` : ''}
+Return strict JSON: {"panels":[{"panelIndex":1,"kind":"study","title":"...","summary":"...","hindi":"","questionNumber":1,"stem":"","options":[],"correctIndex":0,"explanation":"","solutionText":"","solutionSide":"left"}]}`;
+
+  const BATCH_SIZE = 4;
+  for (let i = 0; i < panels.length; i += BATCH_SIZE) {
+    if (signal?.aborted) throw new Error('Import paused. Completed panels are saved.');
+    const batch = panels.slice(i, i + BATCH_SIZE);
+    const cacheKey = `grid-panel-v1-${bankId}-${cols}x${rows}-${batch[0].index}-${batch.at(-1)!.index}`;
+    progress(
+      `Extracting slide panels ${batch[0].index}–${batch.at(-1)!.index} of ${panels.length}`,
+      55 + Math.round(((i + batch.length) / Math.max(1, panels.length)) * 40),
+    );
+
+    let parsedBatch = await readJob<z.infer<typeof panelAiResponseSchema>>(cacheKey).catch(
+      () => undefined,
+    );
+    if (!parsedBatch) {
+      try {
+        const panelPages = await Promise.all(
+          batch.map(async (panel) => {
+            const pageMeta = pages.find((p) => p.number === panel.page)!;
+            const [l, t, r, b] = panel.region.bounds;
+            const pxBounds: [number, number, number, number] = [
+              l * pageMeta.width,
+              t * pageMeta.height,
+              r * pageMeta.width,
+              b * pageMeta.height,
+            ];
+            return {
+              number: panel.index,
+              text: `PDF Page ${panel.page}, Panel #${panel.index}:\n${panel.text}`,
+              image: await pdf.image(panel.page, pxBounds, 1.8),
+            };
+          }),
+        );
+        const aiRes = await runCustomJsonAi({
+          taskLabel: `Extract slides ${batch[0].index}–${batch.at(-1)!.index}`,
+          systemPrompt,
+          userPrompt: JSON.stringify({
+            panelIndices: batch.map((p) => p.index),
+          }),
+          pages: panelPages,
+          maxTokens: 10000,
+          signal,
+          validate: (raw) => panelAiResponseSchema.parse(raw),
+        });
+        parsedBatch = aiRes.result;
+        await saveJob(cacheKey, parsedBatch).catch(() => {});
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        warnings.push(
+          `Slides ${batch[0].index}–${batch.at(-1)!.index}: used offline box fallback (${err instanceof Error ? err.message : 'AI unavailable'}).`,
+        );
+      }
+    }
+
+    for (const panel of batch) {
+      const aiItem = parsedBatch?.panels.find((p) => p.panelIndex === panel.index);
+      if (!aiItem) {
+        const fallback = localFallbackPanelItem(panel, bankId);
+        if (fallback.study) study.push(fallback.study);
+        if (fallback.mcq) questions.push(fallback.mcq);
+        continue;
+      }
+      if (aiItem.kind === 'skip') continue;
+      if (aiItem.kind === 'mcq' && aiItem.options.length >= 2 && aiItem.stem.trim()) {
+        const number = aiItem.questionNumber ?? questions.length + 1;
+        const answerIdx = Math.min(
+          Math.max(0, aiItem.correctIndex ?? 0),
+          aiItem.options.length - 1,
+        );
+        const solText =
+          aiItem.solutionText.trim() || aiItem.explanation.trim() || `Slide ${panel.index} worked steps`;
+        questions.push({
+          id: `${bankId}-q${panel.index}`,
+          number,
+          stem: aiItem.stem.trim(),
+          meaningHi: aiItem.hindi.trim(),
+          passage: '',
+          options: aiItem.options.map((text, idx) => ({
+            id: String(idx),
+            label: String.fromCharCode(65 + idx),
+            text: text.trim(),
+          })),
+          answerId: String(answerIdx),
+          page: panel.page,
+          pages: [panel.page],
+          origin: 'pdf',
+          answerOrigin: 'pdf',
+          evidence: aiItem.stem.trim().slice(0, 140),
+          explanation: aiItem.explanation.trim() || solText,
+          sourceSolution: { text: solText, pages: [panel.page] },
+          ...(captureVisualCrops
+            ? {
+                questionRegion: panel.region,
+                solutionRegion: deriveSolutionSubRegion(panel.region, aiItem.solutionSide),
+              }
+            : {}),
+        });
+      } else {
+        study.push({
+          id: `${bankId}-s${panel.index}`,
+          title: aiItem.title.trim() || `Slide ${panel.index}`,
+          text: aiItem.summary.trim() || panel.text || `Slide ${panel.index}`,
+          hindi: aiItem.hindi.trim(),
+          page: panel.page,
+          panelIndex: panel.index,
+          ...(captureVisualCrops ? { visualRegion: panel.region } : {}),
+        });
+      }
+    }
+  }
+
+  return {
+    version: 1,
+    id: bankId,
+    kind: area === 'maths' ? 'maths' : 'general',
+    study,
+    questions,
+    warnings,
+  };
+}

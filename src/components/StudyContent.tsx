@@ -1,6 +1,7 @@
 import { useRef } from 'react';
 import { RichText } from './RichText';
 import { VocabularyImage } from './VocabularyImage';
+import { PdfCropImage } from './PdfCropImage';
 import type { StudyItem } from '../../shared/monty';
 export function StudyContent({
   item,
@@ -12,11 +13,24 @@ export function StudyContent({
   const card = useRef<HTMLDivElement>(null);
   return (
     <div ref={card}>
+      {item.visualRegion && (
+        <PdfCropImage
+          region={item.visualRegion}
+          attachmentId={sourceDocumentId}
+          itemKeyPrefix={item.id}
+          alt={item.title || 'Slide panel'}
+          caption={
+            item.panelIndex
+              ? `Slide panel ${item.panelIndex} · PDF page ${item.page}`
+              : `PDF page ${item.page}`
+          }
+        />
+      )}
       <h3>Meaning / study content</h3>
       <p>
         <RichText text={item.text} />
       </p>
-      {sourceDocumentId && (
+      {sourceDocumentId && !item.visualRegion && (
         <VocabularyImage
           word={item.title}
           sources={[{ documentId: sourceDocumentId, page: item.page }]}

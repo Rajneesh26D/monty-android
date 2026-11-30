@@ -36,6 +36,17 @@ export const clockSchema = z.object({
   paused: z.boolean().default(true),
 });
 export type AttemptClock = z.infer<typeof clockSchema>;
+export const pdfRegionSchema = z.object({
+  page: z.number().int().positive(),
+  bounds: z.tuple([
+    z.number().min(0).max(1),
+    z.number().min(0).max(1),
+    z.number().min(0).max(1),
+    z.number().min(0).max(1),
+  ]),
+});
+export type PdfRegion = z.infer<typeof pdfRegionSchema>;
+
 export const sourceSolutionSchema = z.object({
   text: z.string().min(1).max(18000),
   pages: z.array(z.number().int().positive()).min(1).max(30),
@@ -60,6 +71,8 @@ export const mcqSchema = z
     evidence: z.string().default(''),
     explanation: z.string().default(''),
     sourceSolution: sourceSolutionSchema.optional(),
+    questionRegion: pdfRegionSchema.optional(),
+    solutionRegion: pdfRegionSchema.optional(),
   })
   .refine((q) => q.options.some((o) => o.id === q.answerId), 'Answer must match an option');
 export type MCQ = z.infer<typeof mcqSchema>;
@@ -73,6 +86,8 @@ export const studySchema = z.object({
   synonyms: z.array(z.string()).optional(),
   antonyms: z.array(z.string()).optional(),
   example: z.string().optional(),
+  visualRegion: pdfRegionSchema.optional(),
+  panelIndex: z.number().int().positive().optional(),
 });
 export type StudyItem = z.infer<typeof studySchema>;
 export const bankSchema = z.object({

@@ -4,6 +4,7 @@ import { englishMathText, flowMathText } from '../core/mathsText';
 import type { MCQ } from '../../shared/monty';
 import { WorkedSolution } from './WorkedSolution';
 import { RichText } from './RichText';
+import { PdfCropImage } from './PdfCropImage';
 import { triggerHaptic } from '../services/haptics';
 export function MCQView({
   question,
@@ -73,6 +74,18 @@ export function MCQView({
         <h2 className="question-stem">
           <RichText text={display(question.stem)} />
         </h2>
+        {!exam && question.questionRegion && (
+          <details className="original-box-preview">
+            <summary>View original slide / diagram box</summary>
+            <PdfCropImage
+              region={question.questionRegion}
+              attachmentId={sourceAttachmentId}
+              itemKeyPrefix={question.id}
+              alt={`Original slide box for question ${question.number}`}
+              caption={`PDF page ${question.questionRegion.page}`}
+            />
+          </details>
+        )}
       </div>
       <div className="mcq-options" role={exam ? undefined : 'radiogroup'} aria-label={exam ? undefined : 'Answer options'}>
         {question.options.map((option) =>
