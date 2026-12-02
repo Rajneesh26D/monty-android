@@ -112,7 +112,7 @@ public class UpdateActivity extends Activity {
     @Override protected void onPause(){super.onPause();if(waitingPermission)permissionPaused=true;if(installerOpened)installerPaused=true;}
     @Override protected void onResume(){
         super.onResume();
-        if(waitingPermission&&permissionPaused){waitingPermission=false;permissionPaused=false;returningPermission=true;if(!needsPermission())download();else permission(false);}
+        if(waitingPermission&&(permissionPaused||!needsPermission())){waitingPermission=false;permissionPaused=false;returningPermission=true;if(!needsPermission())download();else permission(false);}
         else if(installerOpened&&installerPaused){
             installerOpened=false;installerPaused=false;
             show("confirmation","If Android did not finish installation, tap Open installer again. The verified APK is saved inside Monty.");

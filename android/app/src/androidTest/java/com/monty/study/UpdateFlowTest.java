@@ -130,11 +130,17 @@ public class UpdateFlowTest {
         while(!c.getPackageManager().canRequestPackageInstalls()&&android.os.SystemClock.uptimeMillis()<grantedDeadline)Thread.sleep(100);
         assertTrue("Android must grant unknown-source installation",c.getPackageManager().canRequestPackageInstalls());
         instrumentation.waitForIdleSync();
-        // Some Settings builds return automatically; never send a second Back
-        // event that could close the updater while verification is in flight.
+        // Give Settings time to auto-return after granting unknown-sources permission
+        // so Back never hits UpdateActivity right as Settings closes.
+        long settleDeadline=android.os.SystemClock.uptimeMillis()+1200;
+        while(android.os.SystemClock.uptimeMillis()<settleDeadline){
+            AccessibilityNodeInfo r=instrumentation.getUiAutomation().getRootInActiveWindow();
+            if(r!=null&&c.getPackageName().equals(String.valueOf(r.getPackageName())))break;
+            Thread.sleep(100);
+        }
         AccessibilityNodeInfo permissionRoot=instrumentation.getUiAutomation().getRootInActiveWindow();
         if(permissionRoot!=null&&String.valueOf(permissionRoot.getPackageName()).contains("settings")){
-            try(InputStream in=new ParcelFileDescriptor.AutoCloseInputStream(instrumentation.getUiAutomation().executeShellCommand("input keyevent KEYCODE_BACK"))){while(in.read()!=-1){}}
+            instrumentation.getUiAutomation().performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK);
         }
 
         // Use this instrumentation's accessibility connection for the real
