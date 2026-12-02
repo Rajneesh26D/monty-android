@@ -7,6 +7,7 @@ import {
 import { useState, useEffect } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { AppHeader } from './components/AppHeader';
+import { TransferBanner } from './components/TransferBanner';
 import { WorkspaceNav } from './components/WorkspaceNav';
 import { HomeDashboard } from './components/HomeDashboard';
 import { BottomSheet } from './components/BottomSheet';
@@ -588,6 +589,7 @@ function MontyWorkspace() {
         onSelect={handleShellTab}
       />
       {toastView}
+      <TransferBanner />
       {creationView}
     </div>
   );

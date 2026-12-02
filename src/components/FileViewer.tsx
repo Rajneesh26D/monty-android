@@ -8,6 +8,7 @@ import {
   Crop,
   Download,
   Maximize2,
+  MoveHorizontal,
   RotateCw,
   Scan,
   X,
@@ -18,11 +19,13 @@ import { readAttachment, readPdf, download } from '../storage/repository';
 import { isPdf, openNativePdf, pdfName, type PdfSource } from '../services/openPdf';
 import { openPdf } from '../pdf/reader';
 import { useOverlayBack } from '../services/backNavigation';
+import { TransferBanner } from './TransferBanner';
 
 type ZoomSetting = 'fit-page' | 'fit-width' | number;
 type CropRect = { left: number; top: number; right: number; bottom: number };
 
 const ZOOM_PRESETS = [50, 75, 100, 125, 150, 200, 300, 400] as const;
+const ZOOM_STEP = 5;
 const MIN_ZOOM = 25;
 const MAX_ZOOM = 400;
 
@@ -130,6 +133,7 @@ export function FileViewer({
           </button>
         </div>
       )}
+      <TransferBanner />
     </dialog>
   );
 }
@@ -150,6 +154,19 @@ function PdfPages({ bytes, fileName }: { bytes: Uint8Array; fileName: string }) 
   const [error, setError] = useState('');
   const [page, setPage] = useState(1);
   const [preview, setPreview] = useState<{ page: number; url: string }>();
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!document) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (e.key === 'ArrowLeft' || e.key === 'PageUp') setPage((p) => Math.max(1, p - 1));
+      else if (e.key === 'ArrowRight' || e.key === 'PageDown')
+        setPage((p) => Math.min(document.count, p + 1));
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [document]);
 
   useEffect(() => {
     let active = true;
@@ -201,13 +218,14 @@ function PdfPages({ bytes, fileName }: { bytes: Uint8Array; fileName: string }) 
               type="button"
               className="icon-button"
               aria-label="Previous PDF page"
+              title="Previous page"
               disabled={page <= 1}
               onClick={() => setPage(page - 1)}
             >
-              <ArrowLeft size={18} />
+              <ArrowLeft size={17} />
             </button>
             <label className="viewer-page-select">
-              <span>Page</span>
+              <span className="viewer-page-label">Page</span>
               <select
                 aria-label="PDF page"
                 value={page}
@@ -219,16 +237,17 @@ function PdfPages({ bytes, fileName }: { bytes: Uint8Array; fileName: string }) 
                   </option>
                 ))}
               </select>
-              <span>of {document.count}</span>
+              <span className="viewer-page-total">/ {document.count}</span>
             </label>
             <button
               type="button"
               className="icon-button"
               aria-label="Next PDF page"
+              title="Next page"
               disabled={page >= document.count}
               onClick={() => setPage(page + 1)}
             >
-              <ArrowRight size={18} />
+              <ArrowRight size={17} />
             </button>
           </div>
         ) : null
@@ -449,9 +468,30 @@ function ZoomableMediaViewer({
   const onWheel = (e: React.WheelEvent) => {
     if (e.ctrlKey || e.metaKey) {
       e.preventDefault();
-      stepZoom(e.deltaY < 0 ? 15 : -15);
+      stepZoom(e.deltaY < 0 ? ZOOM_STEP : -ZOOM_STEP);
     }
   };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (e.key === '+' || e.key === '=') {
+        e.preventDefault();
+        stepZoom(ZOOM_STEP);
+      } else if (e.key === '-' || e.key === '_') {
+        e.preventDefault();
+        stepZoom(-ZOOM_STEP);
+      } else if (e.key === '0') {
+        e.preventDefault();
+        setZoom('fit-page');
+      } else if (e.key === 'r' || e.key === 'R') {
+        setRotation((r) => (r + 90) % 360);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [stepZoom]);
 
   const onMouseDownPan = (e: React.MouseEvent) => {
     if (cropMode || e.button !== 0 || !viewport.current) return;
@@ -598,101 +638,7 @@ function ZoomableMediaViewer({
     typeof zoom === 'number' && !(ZOOM_PRESETS as readonly number[]).includes(zoom);
 
   return (
-    <>
-      <div className="viewer-tools" aria-label="Viewer controls">
-        {extraToolbar}
-        <div className="viewer-zoom-group" role="group" aria-label="Zoom and view controls">
-          <button
-            type="button"
-            className="icon-button"
-            aria-label="Zoom out"
-            disabled={!activeSrc || effectivePercent <= MIN_ZOOM}
-            onClick={() => stepZoom(-25)}
-          >
-            <ZoomOut size={18} />
-          </button>
-          <select
-            aria-label={zoomAriaLabel}
-            value={selectValue}
-            disabled={!activeSrc}
-            onChange={(e) => {
-              const v = e.target.value;
-              setZoom(v === 'fit-page' || v === 'fit-width' ? v : Number(v));
-            }}
-          >
-            <option value="fit-page">Fit page ({fitMetrics.fitPagePercent}%)</option>
-            <option value="fit-width">Fit width (100%)</option>
-            {isCustomNumericZoom && <option value={String(zoom)}>{zoom}%</option>}
-            {ZOOM_PRESETS.map((pct) => (
-              <option key={pct} value={String(pct)}>
-                {pct}%
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            className="icon-button"
-            aria-label="Zoom in"
-            disabled={!activeSrc || effectivePercent >= MAX_ZOOM}
-            onClick={() => stepZoom(25)}
-          >
-            <ZoomIn size={18} />
-          </button>
-          <button
-            type="button"
-            className="icon-button"
-            aria-label="Fit page"
-            title="Fit full page"
-            disabled={!activeSrc}
-            onClick={() => setZoom('fit-page')}
-          >
-            <Maximize2 size={17} />
-          </button>
-          <button
-            type="button"
-            className="icon-button"
-            aria-label="Rotate 90 degrees"
-            title="Rotate"
-            disabled={!src}
-            onClick={() => setRotation((r) => (r + 90) % 360)}
-          >
-            <RotateCw size={17} />
-          </button>
-          <button
-            type="button"
-            className={'icon-button ' + (cropMode ? 'is-active-tool' : '')}
-            aria-label="Custom crop"
-            aria-pressed={cropMode}
-            title="Custom crop"
-            disabled={!activeSrc}
-            onClick={() => {
-              setCropStatus('');
-              setCropMode((v) => {
-                if (!v) setZoom('fit-page');
-                return !v;
-              });
-            }}
-          >
-            <Crop size={17} />
-          </button>
-          {croppedViewUrl && (
-            <button
-              type="button"
-              className="viewer-pill-btn"
-              onClick={() => {
-                setCroppedViewUrl((prev) => {
-                  if (prev) URL.revokeObjectURL(prev);
-                  return null;
-                });
-                setZoom('fit-page');
-              }}
-            >
-              Reset view
-            </button>
-          )}
-        </div>
-      </div>
-
+    <div className="viewer-body">
       <div
         className="viewer-pages"
         ref={viewport}
@@ -705,7 +651,7 @@ function ZoomableMediaViewer({
         onMouseUp={onMouseUpPan}
         onMouseLeave={onMouseUpPan}
         onDoubleClick={() => {
-          if (!cropMode && activeSrc) setZoom((z) => (z === 'fit-page' ? 200 : 'fit-page'));
+          if (!cropMode && activeSrc) setZoom((z) => (z === 'fit-page' ? 150 : 'fit-page'));
         }}
       >
         {error ? (
@@ -766,39 +712,146 @@ function ZoomableMediaViewer({
             )}
           </div>
         ) : (
-          <p role="status">{loadingMessage}</p>
+          <p role="status" className="viewer-loading">
+            {loadingMessage}
+          </p>
         )}
       </div>
 
-      {cropMode && activeSrc && (
-        <div className="viewer-crop-bar" role="region" aria-label="Crop actions">
-          <span className="viewer-crop-hint">
-            {cropStatus || 'Drag to select area'}
-          </span>
-          <div className="viewer-crop-actions">
-            <button type="button" className="secondary" onClick={() => void applyCropZoom()}>
-              <Scan size={15} /> Zoom crop
+      {!cropMode ? (
+        <div className="viewer-floating-bar viewer-tools" aria-label="Viewer controls">
+          {extraToolbar}
+          {extraToolbar && <span className="viewer-divider" aria-hidden="true" />}
+          <div className="viewer-zoom-group" role="group" aria-label="Zoom and view controls">
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Zoom out"
+              title="Zoom out (−5%)"
+              disabled={!activeSrc || effectivePercent <= MIN_ZOOM}
+              onClick={() => stepZoom(-ZOOM_STEP)}
+            >
+              <ZoomOut size={17} />
             </button>
-            <button type="button" className="secondary" onClick={() => void applyCropCopy()}>
-              <Copy size={15} /> Copy
+            <select
+              aria-label={zoomAriaLabel}
+              value={selectValue}
+              disabled={!activeSrc}
+              onChange={(e) => {
+                const v = e.target.value;
+                setZoom(v === 'fit-page' || v === 'fit-width' ? v : Number(v));
+              }}
+            >
+              <option value="fit-page">Fit page ({fitMetrics.fitPagePercent}%)</option>
+              <option value="fit-width">Fit width (100%)</option>
+              {isCustomNumericZoom && <option value={String(zoom)}>{zoom}%</option>}
+              {ZOOM_PRESETS.map((pct) => (
+                <option key={pct} value={String(pct)}>
+                  {pct}%
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Zoom in"
+              title="Zoom in (+5%)"
+              disabled={!activeSrc || effectivePercent >= MAX_ZOOM}
+              onClick={() => stepZoom(ZOOM_STEP)}
+            >
+              <ZoomIn size={17} />
             </button>
-            <button type="button" className="primary" onClick={() => void applyCropDownload()}>
-              <Check size={15} /> Save PNG
+            <button
+              type="button"
+              className={'icon-button ' + (zoom === 'fit-page' ? 'is-active-tool' : '')}
+              aria-label="Fit page"
+              title="Fit full page"
+              disabled={!activeSrc}
+              onClick={() => setZoom('fit-page')}
+            >
+              <Maximize2 size={16} />
+            </button>
+            <button
+              type="button"
+              className={'icon-button ' + (zoom === 'fit-width' ? 'is-active-tool' : '')}
+              aria-label="Fit width"
+              title="Fit width"
+              disabled={!activeSrc}
+              onClick={() => setZoom('fit-width')}
+            >
+              <MoveHorizontal size={16} />
             </button>
             <button
               type="button"
               className="icon-button"
-              aria-label="Cancel crop"
+              aria-label="Rotate 90 degrees"
+              title="Rotate 90°"
+              disabled={!src}
+              onClick={() => setRotation((r) => (r + 90) % 360)}
+            >
+              <RotateCw size={16} />
+            </button>
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Custom crop"
+              aria-pressed={cropMode}
+              title="Custom crop"
+              disabled={!activeSrc}
               onClick={() => {
-                setCropMode(false);
                 setCropStatus('');
+                setZoom('fit-page');
+                setCropMode(true);
               }}
             >
-              <X size={17} />
+              <Crop size={16} />
             </button>
+            {croppedViewUrl && (
+              <button
+                type="button"
+                className="viewer-pill-btn"
+                onClick={() => {
+                  setCroppedViewUrl((prev) => {
+                    if (prev) URL.revokeObjectURL(prev);
+                    return null;
+                  });
+                  setZoom('fit-page');
+                }}
+              >
+                Reset
+              </button>
+            )}
           </div>
         </div>
+      ) : (
+        activeSrc && (
+          <div className="viewer-floating-bar viewer-crop-bar" role="region" aria-label="Crop actions">
+            <span className="viewer-crop-hint">{cropStatus || 'Drag box or corners'}</span>
+            <div className="viewer-crop-actions">
+              <button type="button" className="secondary" onClick={() => void applyCropZoom()}>
+                <Scan size={15} /> Zoom crop
+              </button>
+              <button type="button" className="secondary" onClick={() => void applyCropCopy()}>
+                <Copy size={15} /> Copy
+              </button>
+              <button type="button" className="primary" onClick={() => void applyCropDownload()}>
+                <Check size={15} /> Save PNG
+              </button>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="Cancel crop"
+                onClick={() => {
+                  setCropMode(false);
+                  setCropStatus('');
+                }}
+              >
+                <X size={16} />
+              </button>
+            </div>
+          </div>
+        )
       )}
-    </>
+    </div>
   );
 }

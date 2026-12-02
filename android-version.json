@@ -1,5 +1,5 @@
 {
-  "versionCode": 20404,
-  "versionName": "2.4.4",
-  "notes": "Fix 2x2 slide & AI extractor Zod schemas (tolerate questionNumber: 0 and null/out-of-range fields), add PDF & note Download buttons in Notes, Practice, and Vocabulary on web and mobile, and add Netlify web hosting + /api/ai-proxy function."
+  "versionCode": 20405,
+  "versionName": "2.4.5",
+  "notes": "Add Android Save-As location picker with chunked export/download progress banner, offline/unpaired backup restore support, and Google-Drive-style FileViewer with 5% zoom steps."
 }

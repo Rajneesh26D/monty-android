@@ -3,7 +3,14 @@ import { Capacitor } from '@capacitor/core';
 import { SecureStore } from '../services/secure';
 import { openDB } from 'idb';
 import { Filesystem, Directory } from '@capacitor/filesystem';
-import { Share } from '@capacitor/share';
+import {
+  abortSaveTarget,
+  beginTransfer,
+  formatBytes,
+  openSavePicker,
+  writeToSaveTarget,
+  type SaveTarget,
+} from '../services/downloadManager';
 import { type State, emptyState } from '../../shared/types';
 import { stateSchema } from '../../shared/state-schema';
 import { upgradeState } from '../../shared/migrate';
@@ -222,22 +229,57 @@ export async function clearToken() {
   if (native) await SecureStore.remove();
   else await (await browser()).delete('private', 'token');
 }
-export async function download(bytes: Uint8Array, name: string, type: string) {
-  if (native) {
-    const safeName = name.replace(/[/\\]/g, '_') || 'download';
-    const file = await Filesystem.writeFile({
-      path: safeName,
-      data: base64(bytes),
-      directory: Directory.Cache,
+export async function download(
+  bytes: Uint8Array,
+  name: string,
+  type: string,
+  preTarget?: SaveTarget,
+): Promise<boolean> {
+  const target = preTarget ?? (await openSavePicker(name, type));
+  if (target === 'cancelled') return false;
+  const transfer = beginTransfer('download', name);
+  try {
+    transfer.update('Saving to device…', 5, formatBytes(bytes.length));
+    const savedName = await writeToSaveTarget(target, bytes, name, type, (written, total) => {
+      const pct = total > 0 ? Math.round((written / total) * 100) : 100;
+      transfer.update('Saving to device…', pct, `${formatBytes(written)} / ${formatBytes(total)}`);
     });
-    await Share.share({ title: name, url: file.uri, dialogTitle: 'Save ' + name });
-  } else {
-    const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type }));
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = name;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 30000);
+    transfer.finish('Saved', `${savedName} · ${formatBytes(bytes.length)}`);
+    return true;
+  } catch (error) {
+    await abortSaveTarget(target);
+    transfer.fail(error instanceof Error ? error.message : 'Download failed.');
+    throw error;
+  }
+}
+
+/**
+ * Prompt the user for a destination first, then read/download the library asset with live progress
+ * and stream it cleanly to the chosen path on Android or Desktop/Web.
+ */
+export async function downloadSavedFile(
+  id: string,
+  name: string,
+  mime: string,
+  legacy = false,
+): Promise<boolean> {
+  const target = await openSavePicker(name, mime);
+  if (target === 'cancelled') return false;
+  const transfer = beginTransfer('download', name);
+  try {
+    transfer.update(hosted ? 'Fetching from library…' : 'Reading file…', 15);
+    const bytes = legacy ? await readPdf(id) : (await readAttachment(id)).bytes;
+    transfer.update('Saving to device…', 35, formatBytes(bytes.length));
+    const savedName = await writeToSaveTarget(target, bytes, name, mime, (written, total) => {
+      const pct = 35 + Math.round((written / Math.max(1, total)) * 65);
+      transfer.update('Saving to device…', pct, `${formatBytes(written)} / ${formatBytes(total)}`);
+    });
+    transfer.finish('Saved', `${savedName} · ${formatBytes(bytes.length)}`);
+    return true;
+  } catch (error) {
+    await abortSaveTarget(target);
+    transfer.fail(error instanceof Error ? error.message : 'Could not save file.');
+    throw error;
   }
 }
 export async function requestPersistentStorage() {
@@ -658,7 +700,14 @@ export async function restoreTimers(state: State) {
 export async function replaceState(state: State) {
   await writes;
   if (hosted) {
-    const remote = await onlineState();
+    let remote: { state: State | null; etag: string | null } = { state: null, etag: null };
+    if (!mobileCloud || (await mobileConnection())) {
+      try {
+        remote = await onlineState();
+      } catch {
+        // Offline or unpaired devices still restore the local library cleanly and queue sync.
+      }
+    }
     await editMeta((m) => ({
       ...m,
       etag: remote.etag,

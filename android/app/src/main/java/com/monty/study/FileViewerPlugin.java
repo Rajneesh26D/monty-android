@@ -1,10 +1,17 @@
 package com.monty.study;
+import android.app.Activity;
 import android.content.ClipData;
+import android.content.ContentResolver;
 import android.content.Intent;
+import android.database.Cursor;
 import android.net.Uri;
+import android.provider.DocumentsContract;
+import android.provider.OpenableColumns;
 import android.util.Base64;
+import androidx.activity.result.ActivityResult;
 import androidx.core.content.FileProvider;
 import com.getcapacitor.*;
+import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.*;
 import java.net.*;
@@ -16,12 +23,24 @@ import java.util.concurrent.ConcurrentHashMap;
 public class FileViewerPlugin extends Plugin {
     static final long MAX = 500L * 1024 * 1024;
     private final Map<String, Transfer> transfers = new ConcurrentHashMap<>();
+    private final Map<String, SaveSession> saveSessions = new ConcurrentHashMap<>();
     static class Transfer {
         File target, partial; FileOutputStream out; long size, written;
         Transfer(File target, long size) throws Exception {
             this.target=target; this.size=size;
             partial=new File(target.getParentFile(), UUID.randomUUID()+".part");
             out=new FileOutputStream(partial);
+        }
+    }
+    static class SaveSession {
+        final Uri uri;
+        final String displayName;
+        final OutputStream out;
+        long written;
+        SaveSession(Uri uri, String displayName, OutputStream out) {
+            this.uri = uri;
+            this.displayName = displayName;
+            this.out = new BufferedOutputStream(out, 65536);
         }
     }
     private File target(PluginCall call) throws Exception {
@@ -119,6 +138,132 @@ public class FileViewerPlugin extends Plugin {
                 partial=null;launch(call,file,call.getString("mime"));
             }catch(Exception error){call.reject(error.getMessage()==null?"Could not download this file.":error.getMessage());}
             finally{if(connection!=null)connection.disconnect();if(partial!=null)partial.delete();}
+        });
+    }
+
+    private String sanitizeSaveName(String name) {
+        String safe = (name == null ? "download" : name).replaceAll("[^\\p{L}\\p{N} ._-]", "_").trim();
+        if (safe.length() > 140) safe = safe.substring(safe.length() - 140);
+        if (safe.equals(".") || safe.equals("..") || safe.isEmpty()) safe = "download";
+        return safe;
+    }
+
+    private String queryDisplayName(Uri uri, String fallback) {
+        try (Cursor cursor = getContext().getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (idx >= 0) {
+                    String found = cursor.getString(idx);
+                    if (found != null && !found.trim().isEmpty()) return found.trim();
+                }
+            }
+        } catch (Exception ignored) {}
+        return fallback;
+    }
+
+    @PluginMethod public void pickSaveLocation(PluginCall call) {
+        String name = sanitizeSaveName(call.getString("name", "download"));
+        String mime = call.getString("mime", "application/octet-stream");
+        if (mime == null || mime.trim().isEmpty()) mime = "*/*";
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType(mime);
+        intent.putExtra(Intent.EXTRA_TITLE, name);
+        startActivityForResult(call, intent, "onSaveLocationPicked");
+    }
+
+    @ActivityCallback private void onSaveLocationPicked(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null || result.getData().getData() == null) {
+            JSObject cancelled = new JSObject();
+            cancelled.put("cancelled", true);
+            call.resolve(cancelled);
+            return;
+        }
+        Uri uri = result.getData().getData();
+        String fallback = sanitizeSaveName(call.getString("name", "download"));
+        String displayName = queryDisplayName(uri, fallback);
+        try {
+            OutputStream os = getContext().getContentResolver().openOutputStream(uri, "w");
+            if (os == null) {
+                call.reject("Could not open the chosen location for writing.");
+                return;
+            }
+            String sessionId = UUID.randomUUID().toString();
+            saveSessions.put(sessionId, new SaveSession(uri, displayName, os));
+            JSObject out = new JSObject();
+            out.put("cancelled", false);
+            out.put("session", sessionId);
+            out.put("displayName", displayName);
+            call.resolve(out);
+        } catch (Exception e) {
+            call.reject("Could not save to the selected folder: " + (e.getMessage() == null ? "permission denied." : e.getMessage()));
+        }
+    }
+
+    @PluginMethod public void writeSaveChunk(PluginCall call) {
+        getBridge().execute(() -> {
+            String sessionId = call.getString("session");
+            SaveSession s = sessionId == null ? null : saveSessions.get(sessionId);
+            String data = call.getString("data");
+            if (s == null || data == null || data.length() > 1400000) {
+                call.reject("Invalid save chunk.");
+                return;
+            }
+            try {
+                byte[] bytes = Base64.decode(data, Base64.DEFAULT);
+                synchronized (s) {
+                    if (s.written + bytes.length > MAX) throw new IOException("Export exceeds 500 MB.");
+                    s.out.write(bytes);
+                    s.written += bytes.length;
+                }
+                JSObject res = new JSObject();
+                res.put("written", s.written);
+                call.resolve(res);
+            } catch (Exception e) {
+                call.reject("Could not write file chunk: " + (e.getMessage() == null ? "I/O error" : e.getMessage()));
+            }
+        });
+    }
+
+    @PluginMethod public void finishSave(PluginCall call) {
+        getBridge().execute(() -> {
+            String sessionId = call.getString("session");
+            SaveSession s = sessionId == null ? null : saveSessions.remove(sessionId);
+            if (s == null) {
+                call.reject("Save session expired.");
+                return;
+            }
+            try {
+                synchronized (s) {
+                    s.out.flush();
+                    s.out.close();
+                }
+                JSObject res = new JSObject();
+                res.put("saved", true);
+                res.put("bytes", s.written);
+                res.put("displayName", s.displayName);
+                call.resolve(res);
+            } catch (Exception e) {
+                call.reject("Could not finalize saved file.");
+            }
+        });
+    }
+
+    @PluginMethod public void cancelSave(PluginCall call) {
+        getBridge().execute(() -> {
+            String sessionId = call.getString("session");
+            SaveSession s = sessionId == null ? null : saveSessions.remove(sessionId);
+            if (s != null) {
+                try {
+                    synchronized (s) { s.out.close(); }
+                } catch (Exception ignored) {}
+                try {
+                    ContentResolver cr = getContext().getContentResolver();
+                    DocumentsContract.deleteDocument(cr, s.uri);
+                } catch (Exception ignored) {}
+            }
+            call.resolve();
         });
     }
 }

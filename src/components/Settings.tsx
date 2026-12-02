@@ -13,6 +13,7 @@ import { CloudSettings } from './CloudSettings';
 import { getHapticsEnabled, setHapticsEnabled, triggerHaptic } from '../services/haptics';
 import { AiProvidersSettings } from './AiProvidersSettings';
 import { AiAgentsDashboard } from './AiAgentsDashboard';
+import { beginTransfer } from '../services/downloadManager';
 export function Settings({
   state,
   onUpdate,
@@ -95,11 +96,16 @@ export function Settings({
       {androidUpdates && <Updates />}
       <section className="panel">
         <h2>Backup & restore</h2>
-        <p className="muted">Save a copy of your PDFs, bookmarks, and results.</p>
+        <p className="muted">Save a copy of your subjects, folders, PDFs, notes, practice, bookmarks, and results.</p>
         <button
           className="secondary full"
           disabled={busy}
-          onClick={() => action(() => exportBackup(state))}
+          onClick={() =>
+            void action(async () => {
+              const saved = await exportBackup(state);
+              if (saved) notify('Backup saved to your chosen location.');
+            })
+          }
         >
           <Download size={18} /> Export backup
         </button>
@@ -123,12 +129,21 @@ export function Settings({
               )
             )
               void action(async () => {
-                const restored = await importBackup(file);
-                await clearToken();
-                await onUpdate(restored);
-                setConnected(false);
-                setUrl('');
-                notify('Backup restored.');
+                const transfer = beginTransfer('restore', file.name);
+                try {
+                  const restored = await importBackup(file, (p) => {
+                    transfer.update(p.stage, p.percent, p.detail);
+                  });
+                  await clearToken();
+                  await onUpdate(restored);
+                  setConnected(false);
+                  setUrl('');
+                  transfer.finish('Backup restored', `${Object.keys(restored.monty?.folders ?? {}).length} folders`);
+                  notify('Backup restored.');
+                } catch (err) {
+                  transfer.fail(err instanceof Error ? err.message : 'Restore failed.');
+                  throw err;
+                }
               });
           }}
         />

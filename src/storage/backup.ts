@@ -5,7 +5,13 @@ import { type State, type Entry, emptyState, uid } from '../../shared/types';
 import { blankEntry, mergeEntries, normalize } from '../core/vocabulary';
 import { splitMeaning } from '../pdf/parser';
 import {
-  download,
+  abortSaveTarget,
+  beginTransfer,
+  formatBytes,
+  openSavePicker,
+  writeToSaveTarget,
+} from '../services/downloadManager';
+import {
   readPdf,
   savePdf,
   saveState,
@@ -14,7 +20,15 @@ import {
   replaceState,
   restoreTimers,
 } from './repository';
-export async function createBackup(state: State) {
+
+export type BackupProgress = { stage: string; percent: number; detail?: string };
+
+const yieldFrame = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+export async function createBackup(
+  state: State,
+  onProgress?: (progress: BackupProgress) => void,
+) {
   const files: Record<string, Uint8Array> = {};
   const safe = await restoreTimers(structuredClone(state));
   safe.settings.backendUrl = '';
@@ -22,6 +36,25 @@ export async function createBackup(state: State) {
   for (const test of Object.values(safe.monty?.tests ?? {}))
     if (test.draft) test.draft.clock.paused = true;
   files[state.version === 2 ? 'monty.json' : 'vocabmaster.json'] = strToU8(JSON.stringify(safe));
+
+  const assetIds = state.monty
+    ? [
+        ...new Set([
+          ...Object.keys(state.monty.attachments),
+          ...Object.keys(state.monty.banks),
+          ...Object.keys(state.reading?.articles ?? {}),
+        ]),
+      ]
+    : [];
+  const totalItems = Math.max(1, state.documents.length + assetIds.length);
+  let doneItems = 0;
+
+  onProgress?.({
+    stage: 'Collecting folders & files…',
+    percent: 5,
+    detail: `0 / ${state.documents.length + assetIds.length} files`,
+  });
+
   for (const doc of state.documents) {
     try {
       files[`pdfs/${doc.id}.pdf`] = await readPdf(doc.id);
@@ -31,35 +64,79 @@ export async function createBackup(state: State) {
           `Original PDF missing for ${doc.name}; restore it before making a complete backup.`,
         );
     }
+    doneItems++;
+    onProgress?.({
+      stage: `Reading ${doc.name}…`,
+      percent: 5 + Math.round((doneItems / totalItems) * 60),
+      detail: `${doneItems} / ${totalItems} files`,
+    });
+    await yieldFrame();
   }
+
   if (state.monty) {
-    const ids = [
-      ...new Set([
-        ...Object.keys(state.monty.attachments),
-        ...Object.keys(state.monty.banks),
-        ...Object.keys(state.reading?.articles ?? {}),
-      ]),
-    ];
     let total = Object.values(files).reduce((n, f) => n + f.length, 0);
-    for (const id of ids) {
+    for (const id of assetIds) {
+      const metaName = state.monty.attachments[id]?.name || state.reading?.articles[id]?.title || 'item';
       const file = await readAttachment(id);
       total += file.bytes.length;
       if (total > 195 * 1024 * 1024)
         throw new Error('This complete backup exceeds 195 MB. Your online files remain saved.');
       files['files/' + id] = file.bytes;
+      doneItems++;
+      onProgress?.({
+        stage: `Packing ${metaName}…`,
+        percent: 5 + Math.round((doneItems / totalItems) * 60),
+        detail: `${doneItems} / ${totalItems} · ${formatBytes(total)}`,
+      });
+      await yieldFrame();
     }
   }
+
+  onProgress?.({
+    stage: 'Building archive…',
+    percent: 70,
+    detail: 'Preserving subjects, folders & bookmarks',
+  });
+  await yieldFrame();
   return zipSync(files, { level: 0 });
 }
-export async function exportBackup(state: State) {
-  await download(
-    await createBackup(state),
-    `Monty-${new Date().toISOString().slice(0, 10)}.zip`,
-    'application/zip',
-  );
+
+export async function exportBackup(state: State): Promise<boolean> {
+  const fileName = `Monty-${new Date().toISOString().slice(0, 10)}.zip`;
+  const target = await openSavePicker(fileName, 'application/zip');
+  if (target === 'cancelled') return false;
+
+  const transfer = beginTransfer('export', fileName);
+  try {
+    const zip = await createBackup(state, (p) => {
+      transfer.update(p.stage, p.percent, p.detail);
+    });
+    transfer.update('Saving to device…', 75, formatBytes(zip.length));
+    const savedName = await writeToSaveTarget(
+      target,
+      zip,
+      fileName,
+      'application/zip',
+      (written, total) => {
+        const pct = 75 + Math.round((written / Math.max(1, total)) * 25);
+        transfer.update('Saving to device…', pct, `${formatBytes(written)} / ${formatBytes(total)}`);
+      },
+    );
+    transfer.finish('Backup saved', `${savedName} · ${formatBytes(zip.length)}`);
+    return true;
+  } catch (error) {
+    await abortSaveTarget(target);
+    transfer.fail(error instanceof Error ? error.message : 'Export failed.');
+    throw error;
+  }
 }
-export async function importBackup(file: File): Promise<State> {
+
+export async function importBackup(
+  file: File,
+  onProgress?: (progress: BackupProgress) => void,
+): Promise<State> {
   if (file.size > 200 * 1024 * 1024) throw new Error('Backup is larger than 200 MB.');
+  onProgress?.({ stage: 'Reading backup archive…', percent: 5, detail: formatBytes(file.size) });
   const bytes = new Uint8Array(await file.arrayBuffer());
   if (/\.json$/i.test(file.name)) {
     const value = JSON.parse(strFromU8(bytes));
@@ -70,13 +147,16 @@ export async function importBackup(file: File): Promise<State> {
     );
     state.settings.backendUrl = '';
     await replaceState(state);
+    onProgress?.({ stage: 'Library restored', percent: 100 });
     return state;
   }
+  onProgress?.({ stage: 'Unpacking folders & files…', percent: 12 });
+  await yieldFrame();
   const files = unzipSync(bytes, {
     filter: (file) =>
       file.originalSize < 200 * 1024 * 1024 &&
       (['vocabmaster.json', 'monty.json'].includes(file.name) ||
-        /^pdfs\/[a-f0-9-]+\.pdf$/i.test(file.name) ||
+        /^pdfs\/[A-Za-z0-9_-]+\.pdf$/i.test(file.name) ||
         /^files\/[A-Za-z0-9_-]{1,100}$/.test(file.name)),
   });
   const manifest = files['monty.json'] ?? files['vocabmaster.json'];
@@ -84,31 +164,52 @@ export async function importBackup(file: File): Promise<State> {
   const state = upgradeState(stateSchema.parse(JSON.parse(strFromU8(manifest))) as State);
   if (Object.values(files).reduce((n, f) => n + f.length, 0) > 250 * 1024 * 1024)
     throw new Error('Unpacked backup is too large.');
+
+  const assetIds = state.monty
+    ? [
+        ...new Set([
+          ...Object.keys(state.monty.attachments),
+          ...Object.keys(state.monty.banks),
+          ...Object.keys(state.reading?.articles ?? {}),
+        ]),
+      ]
+    : [];
+  const totalRestore = Math.max(1, state.documents.length + assetIds.length);
+  let restoredCount = 0;
+
   for (const doc of state.documents) {
     if (!files[`pdfs/${doc.id}.pdf`] && !doc.hash.startsWith('legacy:'))
       throw new Error(`Backup is missing the PDF for ${doc.name}.`);
     if (files[`pdfs/${doc.id}.pdf`]) await savePdf(doc.id, files[`pdfs/${doc.id}.pdf`]);
+    restoredCount++;
+    onProgress?.({
+      stage: `Restoring ${doc.name}…`,
+      percent: 15 + Math.round((restoredCount / totalRestore) * 70),
+      detail: `${restoredCount} / ${totalRestore} files`,
+    });
   }
   if (state.monty)
-    for (const id of [
-      ...new Set([
-        ...Object.keys(state.monty.attachments),
-        ...Object.keys(state.monty.banks),
-        ...Object.keys(state.reading?.articles ?? {}),
-      ]),
-    ]) {
-      const bytes = files['files/' + id];
-      if (!bytes) throw new Error('Backup is missing an attachment or question bank.');
+    for (const id of assetIds) {
+      const entry = files['files/' + id];
+      if (!entry) throw new Error('Backup is missing an attachment or question bank.');
       await saveAttachment(
         id,
-        bytes,
+        entry,
         state.monty.banks[id] || state.reading?.articles[id]
           ? 'application/json'
           : (state.monty.attachments[id]?.mime ?? 'application/octet-stream'),
       );
+      restoredCount++;
+      onProgress?.({
+        stage: `Restoring ${state.monty.attachments[id]?.name || 'study data'}…`,
+        percent: 15 + Math.round((restoredCount / totalRestore) * 70),
+        detail: `${restoredCount} / ${totalRestore} files`,
+      });
     }
+  onProgress?.({ stage: 'Applying folders, notes & tests…', percent: 92 });
   state.settings.backendUrl = '';
   await replaceState(state);
+  onProgress?.({ stage: 'Backup restored', percent: 100 });
   return state;
 }
 export function importLegacy(raw: any): State {

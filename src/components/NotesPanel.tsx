@@ -4,7 +4,7 @@ import { Upload, Pin, Pencil, Trash2, FileText, Download } from 'lucide-react';
 import type { State } from '../../shared/types';
 import type { Commit } from '../services/importer';
 import { addNote } from '../services/workspace';
-import { download, readAttachment, removeAttachment } from '../storage/repository';
+import { downloadSavedFile, readAttachment, removeAttachment } from '../storage/repository';
 import { FileViewer } from './FileViewer';
 import { isPdf, openNativePdf, openImageInApp } from '../services/openPdf';
 export function NotesPanel({
@@ -94,8 +94,7 @@ export function NotesPanel({
                 aria-label={`Download ${n.name}`}
                 onClick={() =>
                   void act(async () => {
-                    const { bytes, mime } = await readAttachment(n.id);
-                    await download(bytes, n.name, n.mime || mime);
+                    await downloadSavedFile(n.id, n.name, n.mime || 'application/octet-stream');
                   })
                 }
               >

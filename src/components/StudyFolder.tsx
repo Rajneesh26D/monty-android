@@ -37,7 +37,7 @@ import { uid } from '../../shared/types';
 import type { Folder, Attachment, Bank, Exam, MCQ, StudyItem } from '../../shared/monty';
 import type { Commit } from '../services/importer';
 import { addPractice, importPractice, readBank, saveBank } from '../services/workspace';
-import { download, readAttachment, removeAttachment } from '../storage/repository';
+import { downloadSavedFile, readAttachment, removeAttachment } from '../storage/repository';
 import { pdfName } from '../services/openPdf';
 import { startExam, time, createExamSet } from '../core/exams';
 import { NotesPanel } from './NotesPanel';
@@ -889,8 +889,7 @@ export function StudyFolder({
                         aria-label={`Download ${file.name}`}
                         onClick={() =>
                           void act(async () => {
-                            const { bytes } = await readAttachment(file.id);
-                            await download(bytes, pdfName(file.name), 'application/pdf');
+                            await downloadSavedFile(file.id, pdfName(file.name), 'application/pdf');
                           })
                         }
                       >

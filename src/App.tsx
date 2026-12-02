@@ -54,6 +54,7 @@ import type { AttemptClock } from '../shared/monty';
 import { CloudStatus } from './components/CloudStatus';
 import { PdfCard } from './components/PdfCard';
 import { usePdfViewer } from './components/FileViewer';
+import { TransferBanner } from './components/TransferBanner';
 import { VocabularyExam } from './components/VocabularyExam';
 type Tab = 'library' | 'learn' | 'quiz' | 'results' | 'settings' | 'bookmarks' | 'notes';
 const date = (time: number) =>
@@ -747,10 +748,9 @@ export default function App({
                               aria-label={`Download ${doc.name}`}
                               onClick={() =>
                                 void act(async () => {
-                                  const { download, readPdf } = await import('./storage/repository');
+                                  const { downloadSavedFile } = await import('./storage/repository');
                                   const { pdfName } = await import('./services/openPdf');
-                                  const bytes = await readPdf(doc.id);
-                                  await download(bytes, pdfName(doc.name), 'application/pdf');
+                                  await downloadSavedFile(doc.id, pdfName(doc.name), 'application/pdf', true);
                                 })
                               }
                             >
@@ -1081,6 +1081,7 @@ export default function App({
         )}
       </main>
       {pdfViewer}
+      <TransferBanner />
       {toast && (
         <div className="toast" role="alert">
           <span>{toast}</span>
