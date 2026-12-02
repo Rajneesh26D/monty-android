@@ -146,13 +146,18 @@ export async function processBatch(url: string, input: ProcessRequest, signal?: 
 }
 
 export async function extractGeneral(
-  input: import('../../shared/general').GeneralRequest & { customPrompt?: string },
+  input: import('../../shared/general').GeneralRequest & {
+    customPrompt?: string;
+    skipLocalAgents?: boolean;
+    priorLocalError?: Error;
+  },
   signal?: AbortSignal,
 ) {
-  const { customPrompt, ...payload } = input;
+  const { customPrompt, skipLocalAgents, priorLocalError, ...payload } = input;
   const vault = await loadAiVault();
-  const hasLocalAgents = vault.agents.some((a) => a.enabled && !a.retired && a.apiKey.trim());
-  let localError: unknown;
+  const hasLocalAgents =
+    !skipLocalAgents && vault.agents.some((a) => a.enabled && !a.retired && a.apiKey.trim());
+  let localError: unknown = priorLocalError;
   if (hasLocalAgents) {
     try {
       const system = customPrompt?.trim()

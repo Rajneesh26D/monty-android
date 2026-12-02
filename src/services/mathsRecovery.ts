@@ -5,6 +5,7 @@ import { linesOf, type PageData } from '../pdf/parser';
 import { readingText } from '../pdf/readingText';
 import { readJob, saveJob } from '../storage/repository';
 import { extractMaths } from './api';
+import { AggregateAgentError } from './aiOrchestrator';
 import type { openPdf } from '../pdf/reader';
 import type { Progress } from './importer';
 const reference = (q: { number: number; part?: string; sourcePart?: string }) =>
@@ -211,10 +212,11 @@ export async function recoverMaths(
             numbers: wanted,
             message: e instanceof Error ? e.message : 'Question recovery failed.',
           });
-          failures++;
+          failures = e instanceof AggregateAgentError ? 2 : failures + 1;
           break;
         }
       }
+      if (failures >= 2) break;
     }
     if (failures >= 2) break; // Persist pending work instead of hammering an exhausted free account.
   }

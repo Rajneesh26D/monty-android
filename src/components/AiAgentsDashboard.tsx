@@ -457,26 +457,34 @@ export function AiAgentsDashboard({
                   aria-label="Select AI provider"
                   onClick={() => setDropdownOpen((v) => !v)}
                 >
-                  <span>
+                  <span className="provider-picker-summary">
                     <strong>{spec.name}</strong>
                     <small className="muted">
-                      {' '}
-                      · Tier #{spec.priorityRank} · {spec.costLabel}
+                      Tier #{spec.priorityRank} · {spec.costLabel}
                     </small>
                   </span>
                   <ChevronDown size={17} />
                 </button>
                 {dropdownOpen && (
                   <div className="provider-dropdown" role="listbox" aria-label="AI provider list">
-                    <div className="search-input provider-search">
+                    <div className="provider-search">
                       <Search size={16} aria-hidden="true" />
                       <input
                         aria-label="Search AI providers"
-                        placeholder="Search Gemini, Claude, ChatGPT, Grok, Copilot, OpenCode…"
+                        placeholder="Search Gemini, Claude, ChatGPT, Grok, OpenRouter…"
                         value={providerQuery}
                         onChange={(e) => setProviderQuery(e.target.value)}
-                        autoFocus
                       />
+                      {providerQuery && (
+                        <button
+                          type="button"
+                          className="icon-button provider-search-clear"
+                          aria-label="Clear provider search"
+                          onClick={() => setProviderQuery('')}
+                        >
+                          <X size={15} />
+                        </button>
+                      )}
                     </div>
                     <div className="provider-options">
                       {filteredProviders.map((p) => (
@@ -488,7 +496,7 @@ export function AiAgentsDashboard({
                           className={'provider-option ' + (p.id === providerId ? 'selected' : '')}
                           onClick={() => selectProvider(p.id)}
                         >
-                          <div>
+                          <div className="provider-option-text">
                             <strong>{p.name}</strong>
                             <small className="muted">
                               {p.vendor} · Tier #{p.priorityRank} · {p.costLabel}

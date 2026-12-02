@@ -34,14 +34,37 @@ export interface TransportResult {
   estOutputTokens: number;
 }
 
-let openRouterCache: { expires: number; ids: string[] } | null = null;
+let openRouterTextCache: { expires: number; ids: string[] } | null = null;
+let openRouterVisionCache: { expires: number; ids: string[] } | null = null;
+const openRouterVisionIds = new Set<string>();
+
 const OPENROUTER_FREE_PRIORITY = [
+  'nvidia/nemotron-3.5-super-vl:free',
+  'nvidia/nemotron-3-ultra-550b-a55b:free',
+  'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+  'nvidia/nemotron-3.5-lightning:free',
   'google/gemma-4-31b-it:free',
   'google/gemma-4-26b-a4b-it:free',
-  'nvidia/nemotron-3-ultra-550b-a55b:free',
-  'nvidia/nemotron-3-super-120b-a12b:free',
-  'minimax/minimax-m3.1-flash:free',
+  'recursive/flint-v1.0:free',
+  'liquid/lfm-3-1.7b:free',
 ];
+
+const OPENROUTER_FREE_VISION_FALLBACK = [
+  'nvidia/nemotron-3.5-super-vl:free',
+  'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+  'google/gemma-4-31b-it:free',
+  'google/gemma-4-26b-a4b-it:free',
+];
+
+export function isOpenRouterModelVisionCapable(modelId: string): boolean {
+  return openRouterVisionIds.has(modelId);
+}
+
+export function resetOpenRouterCacheForTests(): void {
+  openRouterTextCache = null;
+  openRouterVisionCache = null;
+  openRouterVisionIds.clear();
+}
 
 async function httpPost(
   url: string,
@@ -133,43 +156,62 @@ async function httpPost(
 }
 
 export async function listOpenRouterFreeModels(visionNeeded: boolean): Promise<string[]> {
-  if (openRouterCache && openRouterCache.expires > Date.now()) return openRouterCache.ids;
+  const existing = visionNeeded ? openRouterVisionCache : openRouterTextCache;
+  if (existing && existing.expires > Date.now()) return existing.ids;
+  const fallback = visionNeeded ? OPENROUTER_FREE_VISION_FALLBACK : OPENROUTER_FREE_PRIORITY;
   try {
     const r = await fetch('https://openrouter.ai/api/v1/models');
-    if (!r.ok) return OPENROUTER_FREE_PRIORITY;
+    if (!r.ok) return fallback;
     const json = (await r.json()) as {
       data?: { id: string; pricing?: Record<string, string>; architecture?: { input_modalities?: string[] } }[];
     };
-    const free = (json.data ?? []).filter(
+    const allFree = (json.data ?? []).filter(
       (m) =>
         m.id.endsWith(':free') &&
         Number(m.pricing?.prompt) === 0 &&
         Number(m.pricing?.completion) === 0 &&
-        (!visionNeeded || m.architecture?.input_modalities?.includes('image')),
+        !/toolcall/i.test(m.id),
     );
-    const ids = [
-      ...OPENROUTER_FREE_PRIORITY.filter((id) => free.some((m) => m.id === id)),
-      ...free.map((m) => m.id).filter((id) => !OPENROUTER_FREE_PRIORITY.includes(id)),
-    ].slice(0, 8);
-    openRouterCache = { expires: Date.now() + 1800_000, ids: ids.length ? ids : OPENROUTER_FREE_PRIORITY };
-    return openRouterCache.ids;
+    for (const m of allFree) {
+      if (m.architecture?.input_modalities?.includes('image')) {
+        openRouterVisionIds.add(m.id);
+      }
+    }
+    const textIds = [
+      ...OPENROUTER_FREE_PRIORITY.filter((id) => allFree.some((m) => m.id === id)),
+      ...allFree.map((m) => m.id).filter((id) => !OPENROUTER_FREE_PRIORITY.includes(id)),
+    ].slice(0, 12);
+    const visionFree = allFree.filter((m) => m.architecture?.input_modalities?.includes('image'));
+    const visionIds = [
+      ...OPENROUTER_FREE_PRIORITY.filter((id) => visionFree.some((m) => m.id === id)),
+      ...visionFree.map((m) => m.id).filter((id) => !OPENROUTER_FREE_PRIORITY.includes(id)),
+    ].slice(0, 12);
+
+    const expires = Date.now() + 1800_000;
+    openRouterTextCache = { expires, ids: textIds.length ? textIds : OPENROUTER_FREE_PRIORITY };
+    openRouterVisionCache = {
+      expires,
+      ids: visionIds.length ? visionIds : OPENROUTER_FREE_VISION_FALLBACK,
+    };
+    return visionNeeded ? openRouterVisionCache.ids : openRouterTextCache.ids;
   } catch {
-    return OPENROUTER_FREE_PRIORITY;
+    return fallback;
   }
 }
 
 function extractErrorMessage(data: any, status: number): string {
   const detail =
+    data?.error?.metadata?.raw ||
     data?.error?.message ||
     data?.message ||
     (typeof data?.error === 'string' ? data.error : '') ||
     (typeof data?.raw === 'string' ? data.raw.slice(0, 220) : '');
-  return detail ? `HTTP ${status}: ${detail}` : `HTTP ${status} from provider`;
+  return detail ? `HTTP ${status}: ${String(detail).slice(0, 220)}` : `HTTP ${status} from provider`;
 }
 
 function classifyHttpError(status: number, data: any): ProviderCallError {
   const msg = extractErrorMessage(data, status);
-  if (status === 401 || status === 403) return new ProviderCallError(status, msg, 'auth');
+  if (status === 401 || status === 402 || status === 403) return new ProviderCallError(status, msg, 'auth');
   if (status === 404) return new ProviderCallError(status, msg, 'not_found');
   if (status === 429) return new ProviderCallError(status, msg, 'rate');
   if (status === 408 || status === 504) return new ProviderCallError(status, msg, 'timeout');
@@ -303,6 +345,10 @@ function buildPayload(
 }
 
 function extractRawText(spec: ProviderSpec, data: any): string {
+  if (data?.error) {
+    const code = Number(data.error.code);
+    throw classifyHttpError(Number.isFinite(code) && code >= 400 ? code : 502, data);
+  }
   if (spec.protocol === 'gemini') {
     const parts = data?.candidates?.[0]?.content?.parts;
     if (!Array.isArray(parts)) return '';
@@ -322,7 +368,18 @@ function extractRawText(spec: ProviderSpec, data: any): string {
   if (spec.protocol === 'cohere') {
     return data?.message?.content?.[0]?.text ?? '';
   }
-  return data?.choices?.[0]?.message?.content ?? '';
+  const msg = data?.choices?.[0]?.message;
+  if (msg?.refusal) {
+    throw new ProviderCallError(200, `Model refused: ${String(msg.refusal).slice(0, 180)}`, 'provider');
+  }
+  const content = msg?.content;
+  if (Array.isArray(content)) {
+    return content
+      .filter((part: any) => part?.type === 'text' || typeof part?.text === 'string')
+      .map((part: any) => part.text || '')
+      .join('');
+  }
+  return typeof content === 'string' ? content : '';
 }
 
 function estimateTokens(textLength: number, imageCount: number): number {
@@ -415,7 +472,7 @@ export async function testAgentConnection(agent: ConfiguredAgent): Promise<{
   const spec = getProviderSpec(agent.providerId);
   const candidates =
     spec.id === 'openrouter' && (agent.model === 'auto' || agent.model === 'auto:free')
-      ? OPENROUTER_FREE_PRIORITY.slice(0, 3)
+      ? await listOpenRouterFreeModels(false)
       : getOrderedModelsForProvider(spec, agent.model);
 
   const started = Date.now();
@@ -428,9 +485,9 @@ export async function testAgentConnection(agent: ConfiguredAgent): Promise<{
       const res = await invokeProviderOnce({
         agent,
         modelOverride: modelToTest,
-        systemPrompt: 'Health check. Reply strictly with JSON {"ok":true}.',
-        userPrompt: 'Ping',
-        maxTokens: 64,
+        systemPrompt: 'You are a health check endpoint. Reply strictly with valid JSON {"ok":true} and nothing else.',
+        userPrompt: 'Return {"ok":true}',
+        maxTokens: 512,
         requireJson: true,
         timeoutMs: 25000,
       });

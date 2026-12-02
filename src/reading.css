@@ -106,7 +106,14 @@
 .reading-app select:focus-visible,
 .reading-app textarea:focus-visible {
   outline: 2px solid var(--reader-accent);
-  outline-offset: 3px;
+  outline-offset: 2px;
+}
+@media (hover: none), (pointer: coarse) {
+  .reading-app button:focus-visible,
+  .reader-word:focus-visible,
+  .reading-app select:focus-visible {
+    outline: none;
+  }
 }
 .reading-app .sr-only {
   position: absolute;

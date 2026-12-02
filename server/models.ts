@@ -5,16 +5,16 @@ export { APIError, parseModelJSON } from './provider-response';
 import { aiResponseSchema, discoverySchema, type ProcessRequest } from '../shared/validation';
 import { SYSTEM_PROMPT, DISCOVERY_PROMPT, ENRICH_PROMPT } from './prompt';
 export const PRIORITY = [
-  'nvidia/nemotron-3-ultra-550b-a55b:free',
-  'thinkingmachines/inkling:free',
-  'minimax/minimax-m3.1-flash:free',
-  'google/gemma-4-31b-it:free',
   'nvidia/nemotron-3.5-super-vl:free',
+  'nvidia/nemotron-3-ultra-550b-a55b:free',
+  'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+  'nvidia/nemotron-3.5-lightning:free',
+  'google/gemma-4-31b-it:free',
   'google/gemma-4-26b-a4b-it:free',
-  'nvidia/nemotron-3-super-120b-a12b:free',
-  'dots-studio/dots-3-note-preview:free',
   'recursive/flint-v1.0:free',
-  'xingchen-agi/xing4.0-29b-a4b:free',
+  'liquid/lfm-3-1.7b:free',
+  'nvidia/nemotron-3-super-120b-a12b:free',
+  'baidu/ernie-5.5-flash-preview:free',
 ];
 interface Model {
   id: string;
@@ -37,6 +37,7 @@ export async function freeModels(fetcher: typeof fetch = fetch): Promise<Model[]
   const models = data.data.filter(
     (m) =>
       m.id.endsWith(':free') &&
+      !/toolcall/i.test(m.id) &&
       Number(m.pricing?.prompt) === 0 &&
       Number(m.pricing?.completion) === 0 &&
       ['request', 'image'].every((k) => !m.pricing[k] || Number(m.pricing[k]) === 0),

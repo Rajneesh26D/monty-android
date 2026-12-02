@@ -71,11 +71,11 @@ export async function openPdf(data: Uint8Array) {
         page.cleanup();
       }
     },
-    async image(number: number, bounds?: Bounds, maxScale = 2): Promise<string> {
+    async image(number: number, bounds?: Bounds, maxScale = 2, maxDimension = 1600): Promise<string> {
       const page = await pdf.getPage(number),
         base = page.getViewport({ scale: 1 });
       const [x, y, right, bottom] = bounds ?? [0, 0, base.width, base.height];
-      const scale = Math.min(maxScale, 1600 / Math.max(right - x, bottom - y));
+      const scale = Math.min(maxScale, maxDimension / Math.max(right - x, bottom - y));
       const viewport = page.getViewport({ scale });
       const canvas = document.createElement('canvas');
       canvas.width = Math.ceil((right - x) * scale);
@@ -86,7 +86,7 @@ export async function openPdf(data: Uint8Array) {
           viewport,
           transform: bounds ? [1, 0, 0, 1, -x * scale, -y * scale] : undefined,
         }).promise;
-        return canvas.toDataURL('image/jpeg', 0.83);
+        return canvas.toDataURL('image/jpeg', 0.88);
       } finally {
         page.cleanup();
         canvas.width = canvas.height = 0;

@@ -10,6 +10,7 @@ import {
   searchProviders,
 } from '../shared/ai-providers';
 import { resetAiVaultCacheForTests, sortAgents, type ConfiguredAgent } from '../src/services/aiKeys';
+import { listOpenRouterFreeModels, resetOpenRouterCacheForTests } from '../src/services/aiTransport';
 import {
   AggregateAgentError,
   runWithAgentFallback,
@@ -24,6 +25,7 @@ import { fetchCloudAgents } from '../src/services/api';
 afterEach(() => {
   vi.unstubAllGlobals();
   resetAiVaultCacheForTests();
+  resetOpenRouterCacheForTests();
 });
 
 describe('AI provider catalog, Gemini 1..9 cascade & priority ordering', () => {
@@ -288,5 +290,68 @@ describe('Settings AI Dashboard & PdfImportSheet rendering', () => {
     expect(list).toHaveLength(3);
     expect(list.map((c) => c.id)).toEqual(['gemini', 'inferx', 'openrouter']);
     expect(list.every((c) => c.configured && !c.retired)).toBe(true);
+  });
+
+  it('caches OpenRouter text and vision free models separately and excludes toolcall-only models', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            data: [
+              { id: 'scaledown/toolcall:free', pricing: { prompt: '0', completion: '0' }, architecture: { input_modalities: ['text'] } },
+              { id: 'nvidia/nemotron-3-ultra-550b-a55b:free', pricing: { prompt: '0', completion: '0' }, architecture: { input_modalities: ['text'] } },
+              { id: 'nvidia/nemotron-3.5-super-vl:free', pricing: { prompt: '0', completion: '0' }, architecture: { input_modalities: ['text', 'image'] } },
+              { id: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free', pricing: { prompt: '0', completion: '0' }, architecture: { input_modalities: ['text', 'image'] } },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      ),
+    );
+
+    const textModels = await listOpenRouterFreeModels(false);
+    expect(textModels).not.toContain('scaledown/toolcall:free');
+    expect(textModels).toContain('nvidia/nemotron-3-ultra-550b-a55b:free');
+
+    const visionModels = await listOpenRouterFreeModels(true);
+    expect(visionModels).not.toContain('nvidia/nemotron-3-ultra-550b-a55b:free');
+    expect(visionModels).toContain('nvidia/nemotron-3.5-super-vl:free');
+    expect(visionModels).toContain('nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free');
+  });
+
+  it('advances past HTTP 429 in multi-model cascade without retrying the same rate-limited model twice', async () => {
+    const seenUrls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        seenUrls.push(String(url));
+        if (String(url).includes('gemini-4-hydrogen')) {
+          return new Response(JSON.stringify({ error: { message: 'Rate limited' } }), {
+            status: 429,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return new Response(
+          JSON.stringify({
+            candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '{"ok":true}' }] } }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }),
+    );
+
+    const agents: ConfiguredAgent[] = [
+      { id: 'g', providerId: 'gemini', label: 'Gemini', apiKey: 'g-key', model: 'auto', enabled: true, retired: false, priority: 10 },
+    ];
+    const res = await runWithAgentFallback({
+      taskLabel: 'Cascade 429 skip',
+      systemPrompt: 'sys',
+      userPrompt: 'usr',
+      agentsOverride: agents,
+      validate: (raw) => raw as { ok: boolean },
+    });
+    expect(res.modelUsed).toBe('gemini-3.8-flash');
+    expect(seenUrls.filter((u) => u.includes('gemini-4-hydrogen'))).toHaveLength(1);
   });
 });

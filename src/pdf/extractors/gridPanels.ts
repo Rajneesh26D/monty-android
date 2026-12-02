@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { Area, Bank, MCQ, PdfRegion, StudyItem } from '../../../shared/monty';
 import type { Progress } from '../../services/importer';
 import { runCustomJsonAi } from '../../services/api';
+import { AggregateAgentError } from '../../services/aiOrchestrator';
 import { linesOf, type PageData } from '../parser';
 import { readingText } from '../readingText';
 import type { openPdf } from '../reader';
@@ -281,6 +282,7 @@ ${customPrompt ? `\nUSER CUSTOM INSTRUCTIONS:\n${customPrompt}\n` : ''}
 Return strict JSON: {"panels":[{"panelIndex":1,"kind":"study","title":"...","summary":"...","hindi":"","questionNumber":1,"stem":"","options":[],"correctIndex":0,"explanation":"","solutionText":"","solutionSide":"left"}]}`;
 
   const BATCH_SIZE = 4;
+  let aiExhausted = false;
   for (let i = 0; i < panels.length; i += BATCH_SIZE) {
     if (signal?.aborted) throw new Error('Import paused. Completed panels are saved.');
     const batch = panels.slice(i, i + BATCH_SIZE);
@@ -293,7 +295,7 @@ Return strict JSON: {"panels":[{"panelIndex":1,"kind":"study","title":"...","sum
     let parsedBatch = await readJob<z.infer<typeof panelAiResponseSchema>>(cacheKey).catch(
       () => undefined,
     );
-    if (!parsedBatch) {
+    if (!parsedBatch && !aiExhausted) {
       try {
         const panelPages = await Promise.all(
           batch.map(async (panel) => {
@@ -327,6 +329,7 @@ Return strict JSON: {"panels":[{"panelIndex":1,"kind":"study","title":"...","sum
         await saveJob(cacheKey, parsedBatch).catch(() => {});
       } catch (err) {
         if (signal?.aborted) throw err;
+        if (err instanceof AggregateAgentError) aiExhausted = true;
         warnings.push(
           `Slides ${batch[0].index}–${batch.at(-1)!.index}: used offline box fallback (${err instanceof Error ? err.message : 'AI unavailable'}).`,
         );

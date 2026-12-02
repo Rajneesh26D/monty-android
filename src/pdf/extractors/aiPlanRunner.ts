@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { Area, Bank, MCQ, StudyItem } from '../../../shared/monty';
 import type { Progress } from '../../services/importer';
 import { runCustomJsonAi } from '../../services/api';
+import { AggregateAgentError } from '../../services/aiOrchestrator';
 import { loadAiVault } from '../../services/aiKeys';
 import type { PageData } from '../parser';
 import { readingText } from '../readingText';
@@ -115,7 +116,8 @@ Return strict JSON matching: {"chosenExtractor":"...","reason":"...","grid":{"co
       validate: (raw) => aiStrategyPlanSchema.parse(raw),
     });
     return result;
-  } catch {
+  } catch (err) {
+    if (err instanceof AggregateAgentError) throw err;
     return null;
   }
 }
@@ -196,9 +198,20 @@ Return strict JSON: {"study":[{"title":"...","text":"...","hindi":"","page":1,"b
         await saveJob(cacheKey, result).catch(() => {});
       } catch (err) {
         if (signal?.aborted) throw err;
+        const msg = err instanceof Error ? err.message : 'Extraction failed.';
         warnings.push(
-          `Pages ${group.map((p) => p.number).join(', ')}: ${err instanceof Error ? err.message : 'Extraction failed.'}`,
+          `Pages ${group.map((p) => p.number).join(', ')}: ${msg}`,
         );
+        // If every configured AI agent was already exhausted on this batch, stop immediately
+        // instead of repeating the full provider/model cascade across every remaining page.
+        if (err instanceof AggregateAgentError) {
+          if (i + BATCH < useful.length) {
+            warnings.push(
+              `Stopped after all AI providers failed (${msg}). Fix or add an AI provider key, then retry.`,
+            );
+          }
+          break;
+        }
         continue;
       }
     }

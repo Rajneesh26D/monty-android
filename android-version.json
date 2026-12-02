@@ -1,5 +1,5 @@
 {
-  "versionCode": 20402,
-  "versionName": "2.4.2",
-  "notes": "Fix AI Agents Dashboard and Settings summary to detect live connected Cloud Agents via /api/health fallback and display combined active BYOK + Cloud counts."
+  "versionCode": 20403,
+  "versionName": "2.4.3",
+  "notes": "Fix OpenRouter free model discovery, vision routing, and cascade fast-fail (no 429/batch retry loops), upgrade PDF & image viewer with Fit page, zoom +/-, rotation, pinch-zoom & custom crop, and polish mobile focus boundaries and AI provider search UI."
 }

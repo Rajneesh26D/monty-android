@@ -13,6 +13,7 @@ import {
 } from './aiKeys';
 import {
   invokeProviderOnce,
+  isOpenRouterModelVisionCapable,
   listOpenRouterFreeModels,
   ProviderCallError,
   type AiPageInput,
@@ -110,7 +111,11 @@ export async function runWithAgentFallback<T>(options: {
     for (const model of models) {
       if (agentAuthFailed) break;
       if (options.signal?.aborted) throw new Error('Operation paused by user.');
-      if (visionNeeded && !isModelVisionCapable(spec, model)) {
+      if (
+        visionNeeded &&
+        !isModelVisionCapable(spec, model) &&
+        !(spec.id === 'openrouter' && isOpenRouterModelVisionCapable(model))
+      ) {
         history.push({
           agentLabel: agent.label,
           providerId: agent.providerId,
@@ -198,6 +203,16 @@ export async function runWithAgentFallback<T>(options: {
           const msg = err instanceof Error ? err.message : 'Unknown error';
           const isAuth = err instanceof ProviderCallError && err.kind === 'auth';
           const isNotFound = err instanceof ProviderCallError && err.kind === 'not_found';
+          const isBadRequest =
+            err instanceof ProviderCallError &&
+            err.kind === 'provider' &&
+            (err.status === 400 || err.status === 200);
+          // In multi-model cascade mode, advance immediately on 429 rate limits instead of sleeping and hammering the same rate-limited model twice.
+          const skipSameModelRetry =
+            isAuth ||
+            isNotFound ||
+            isBadRequest ||
+            (models.length > 1 && err instanceof ProviderCallError && err.kind === 'rate');
           if (isAuth) agentAuthFailed = true;
           history.push({
             agentLabel: agent.label,
@@ -205,10 +220,10 @@ export async function runWithAgentFallback<T>(options: {
             model,
             attempt,
             status:
-              attempt < maxAttemptsPerModel && !isAuth && !isNotFound ? 'retrying' : 'failed',
+              attempt < maxAttemptsPerModel && !skipSameModelRetry ? 'retrying' : 'failed',
             detail: msg,
           });
-          if (isAuth || isNotFound || attempt >= maxAttemptsPerModel) {
+          if (skipSameModelRetry || attempt >= maxAttemptsPerModel) {
             if (!options.agentsOverride) {
               void recordAgentUsage(agent.id, {
                 ok: false,

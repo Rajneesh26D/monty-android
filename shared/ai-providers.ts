@@ -169,6 +169,8 @@ export const AI_PROVIDERS: readonly ProviderSpec[] = [
     costLabel: 'Free :free pool ($0) / Credits',
     models: [
       { id: 'auto:free', label: 'Auto Free Catalog (Ranked Fallback)', vision: true, free: true, inputPerMillionUsd: 0, outputPerMillionUsd: 0 },
+      { id: 'nvidia/nemotron-3.5-super-vl:free', label: 'Nemotron 3.5 Super VL (Free Vision)', vision: true, free: true, inputPerMillionUsd: 0, outputPerMillionUsd: 0 },
+      { id: 'nvidia/nemotron-3-ultra-550b-a55b:free', label: 'Nemotron 3 Ultra 550B (Free)', vision: false, free: true, inputPerMillionUsd: 0, outputPerMillionUsd: 0 },
       { id: 'google/gemma-4-31b-it:free', label: 'Gemma 4 31B (Free)', vision: true, free: true, inputPerMillionUsd: 0, outputPerMillionUsd: 0 },
       { id: 'google/gemini-2.5-flash', label: 'Gemini 2.5 Flash (OpenRouter)', vision: true, inputPerMillionUsd: 0.15, outputPerMillionUsd: 0.6 },
       { id: 'anthropic/claude-sonnet-4', label: 'Claude Sonnet 4 (OpenRouter)', vision: true, inputPerMillionUsd: 3.0, outputPerMillionUsd: 15.0 },
@@ -432,7 +434,7 @@ export function isModelVisionCapable(spec: ProviderSpec, modelId: string): boole
   if (matched) return matched.vision;
   if (spec.id === 'gemini' || spec.id === 'anthropic' || spec.id === 'openai') return true;
   if (spec.id === 'openrouter' && (modelId === 'auto' || modelId === 'auto:free')) return true;
-  return /vision|vl|pixtral|4o|4\.1|gemini|gemma-4|claude|sonnet|opus|haiku|grok-2-vision|scout|maverick/i.test(
+  return /vision|vl|omni|multimodal|pixtral|4o|4\.1|gpt-5|gemini|gemma-4|claude|sonnet|opus|haiku|grok-2-vision|scout|maverick/i.test(
     modelId,
   );
 }

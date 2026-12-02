@@ -25,6 +25,7 @@ import { repairWorkedChoices, workedQuestions } from '../pdf/workedQuestions';
 import { QuestionParser } from '../pdf/questions';
 import { repairMathBank } from '../core/repairMathBank';
 import { extractGeneral } from './api';
+import { AggregateAgentError } from './aiOrchestrator';
 import { recoverMaths } from './mathsRecovery';
 import type { Commit, Progress } from './importer';
 import type { GeneralOutput } from '../../shared/general';
@@ -281,10 +282,10 @@ async function processPractice(
         (customOverride === 'auto' && extraction.customPrompt?.trim()))
     ) {
       progress('Inspecting PDF with AI strategy router…', 56);
-      const plan =
-        customOverride === 'auto'
-          ? await planPdfExtractionStrategy({ pages, area: folder.area, extraction, pdf, signal })
-          : null;
+      let plan: Awaited<ReturnType<typeof planPdfExtractionStrategy>> = null;
+      if (customOverride === 'auto') {
+        plan = await planPdfExtractionStrategy({ pages, area: folder.area, extraction, pdf, signal });
+      }
       if (plan?.chosenExtractor === 'grid-panels' && plan.grid) {
         bank = await runGridPanelsExtractor({
           pages,
@@ -334,13 +335,20 @@ async function processPractice(
         !bank.questions.length &&
         (!bank.warnings.length || (!sourceQuestions.hasChoices() && !math.sourceAnswers().length))
       ) {
-        const aiPlan = await planPdfExtractionStrategy({
-          pages,
-          area: folder.area,
-          extraction,
-          pdf,
-          signal,
-        });
+        let aiPlan: Awaited<ReturnType<typeof planPdfExtractionStrategy>> = null;
+        let priorLocalError: Error | undefined;
+        try {
+          aiPlan = await planPdfExtractionStrategy({
+            pages,
+            area: folder.area,
+            extraction,
+            pdf,
+            signal,
+          });
+        } catch (err) {
+          if (err instanceof AggregateAgentError) priorLocalError = err;
+          else throw err;
+        }
         if (aiPlan?.chosenExtractor === 'grid-panels') {
           bank = await runGridPanelsExtractor({
             pages,
@@ -356,7 +364,7 @@ async function processPractice(
             signal,
           });
         } else {
-          bank = await generalBank(pages, folder.area, bankId, id, pdf, progress, signal, extraction);
+          bank = await generalBank(pages, folder.area, bankId, id, pdf, progress, signal, extraction, priorLocalError);
         }
       } else if (bank.warnings.length)
         bank = await recoverMaths(
@@ -435,13 +443,20 @@ async function processPractice(
       )
         bank = phrases;
       else {
-        const aiPlan = await planPdfExtractionStrategy({
-          pages,
-          area: folder.area,
-          extraction,
-          pdf,
-          signal,
-        });
+        let aiPlan: Awaited<ReturnType<typeof planPdfExtractionStrategy>> = null;
+        let priorLocalError: Error | undefined;
+        try {
+          aiPlan = await planPdfExtractionStrategy({
+            pages,
+            area: folder.area,
+            extraction,
+            pdf,
+            signal,
+          });
+        } catch (err) {
+          if (err instanceof AggregateAgentError) priorLocalError = err;
+          else throw err;
+        }
         if (aiPlan?.chosenExtractor === 'grid-panels') {
           bank = await runGridPanelsExtractor({
             pages,
@@ -457,7 +472,7 @@ async function processPractice(
             signal,
           });
         } else {
-          bank = await generalBank(pages, folder.area, bankId, id, pdf, progress, signal, extraction);
+          bank = await generalBank(pages, folder.area, bankId, id, pdf, progress, signal, extraction, priorLocalError);
         }
       }
     }
@@ -512,6 +527,7 @@ async function generalBank(
   progress: Progress,
   signal?: AbortSignal,
   extraction?: ExtractionOptions,
+  priorLocalError?: Error,
 ): Promise<Bank> {
   const useful = pages.filter((p) => p.text.trim().length > 30 || p.hasVisualContent);
   const outputs: GeneralOutput[] = [];
@@ -543,6 +559,8 @@ async function generalBank(
             area,
             task: 'study',
             customPrompt: extraction?.customPrompt,
+            skipLocalAgents: !!priorLocalError,
+            priorLocalError,
             pages: await Promise.all(
               group.map(async (p) => ({
                 number: p.number,
@@ -561,10 +579,12 @@ async function generalBank(
         warnings.push(
           `Pages ${group.map((p) => p.number).join(', ')} still need extraction. ${error instanceof Error ? error.message : 'Retry this import.'}`,
         );
-        if (++consecutiveFailures >= 2 && position < useful.length) {
-          warnings.push(
-            `Pages ${useful[position].number} onward are waiting for extraction. Resume this import to continue.`,
-          );
+        if (error instanceof AggregateAgentError || ++consecutiveFailures >= 2) {
+          if (position < useful.length) {
+            warnings.push(
+              `Pages ${useful[position].number} onward are waiting for extraction. Resume this import to continue.`,
+            );
+          }
           break;
         }
         continue;

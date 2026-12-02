@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Expand, X } from 'lucide-react';
+import { Expand, Maximize2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { PdfRegion } from '../../shared/monty';
 import { renderPdfRegionCrop } from '../services/pdfCrop';
 import { useOverlayBack } from '../services/backNavigation';
@@ -25,6 +25,8 @@ export function PdfCropImage({
   const [url, setUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [zoomed, setZoomed] = useState(false);
+  const [lightboxZoom, setLightboxZoom] = useState(100);
+  const pinch = useRef<{ dist: number; startZoom: number } | null>(null);
 
   useOverlayBack(zoomed, () => setZoomed(false));
 
@@ -103,17 +105,81 @@ export function PdfCropImage({
         <div className="pdf-crop-lightbox" role="dialog" aria-modal="true" aria-label={alt}>
           <div className="pdf-crop-lightbox-bar">
             <strong>{alt}</strong>
-            <button
-              type="button"
-              className="secondary"
-              aria-label="Close zoomed image"
-              onClick={() => setZoomed(false)}
-            >
-              <X size={16} /> Close
-            </button>
+            <div className="pdf-crop-lightbox-controls">
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="Zoom out"
+                disabled={lightboxZoom <= 50}
+                onClick={() => setLightboxZoom((z) => Math.max(50, z - 25))}
+              >
+                <ZoomOut size={16} />
+              </button>
+              <span className="slide-counter">{lightboxZoom}%</span>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="Zoom in"
+                disabled={lightboxZoom >= 400}
+                onClick={() => setLightboxZoom((z) => Math.min(400, z + 25))}
+              >
+                <ZoomIn size={16} />
+              </button>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="Reset zoom"
+                onClick={() => setLightboxZoom(100)}
+              >
+                <Maximize2 size={15} />
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                aria-label="Close zoomed image"
+                onClick={() => {
+                  setZoomed(false);
+                  setLightboxZoom(100);
+                }}
+              >
+                <X size={16} /> Close
+              </button>
+            </div>
           </div>
-          <div className="pdf-crop-lightbox-scroll">
-            <img src={url} alt={alt} />
+          <div
+            className="pdf-crop-lightbox-scroll"
+            onTouchStart={(e) => {
+              if (e.touches.length === 2) {
+                const d = Math.hypot(
+                  e.touches[0].clientX - e.touches[1].clientX,
+                  e.touches[0].clientY - e.touches[1].clientY,
+                );
+                pinch.current = { dist: d, startZoom: lightboxZoom };
+              }
+            }}
+            onTouchMove={(e) => {
+              if (e.touches.length === 2 && pinch.current && pinch.current.dist > 10) {
+                const d = Math.hypot(
+                  e.touches[0].clientX - e.touches[1].clientX,
+                  e.touches[0].clientY - e.touches[1].clientY,
+                );
+                setLightboxZoom(
+                  Math.min(400, Math.max(50, Math.round(pinch.current.startZoom * (d / pinch.current.dist)))),
+                );
+              }
+            }}
+            onTouchEnd={() => {
+              pinch.current = null;
+            }}
+          >
+            <img
+              src={url}
+              alt={alt}
+              style={{
+                width: lightboxZoom === 100 ? 'auto' : `${lightboxZoom}%`,
+                maxWidth: lightboxZoom === 100 ? '100%' : 'none',
+              }}
+            />
           </div>
         </div>
       )}
