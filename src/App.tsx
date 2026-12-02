@@ -742,6 +742,21 @@ export default function App({
                               Open PDF
                             </button>
                             <button
+                              type="button"
+                              className="secondary"
+                              aria-label={`Download ${doc.name}`}
+                              onClick={() =>
+                                void act(async () => {
+                                  const { download, readPdf } = await import('./storage/repository');
+                                  const { pdfName } = await import('./services/openPdf');
+                                  const bytes = await readPdf(doc.id);
+                                  await download(bytes, pdfName(doc.name), 'application/pdf');
+                                })
+                              }
+                            >
+                              <Download size={16} /> Download
+                            </button>
+                            <button
                               className="text-button"
                               disabled={!doc.entryIds.length}
                               onClick={() => {

@@ -14,56 +14,62 @@ import {
   type ExtractionOptions,
 } from './types';
 
+const safeStr = (max: number) =>
+  z
+    .union([z.string(), z.number(), z.null(), z.undefined()])
+    .transform((v) => (v == null ? '' : String(v).slice(0, max)));
+
+const clampedBounds = z
+  .tuple([z.coerce.number(), z.coerce.number(), z.coerce.number(), z.coerce.number()])
+  .transform(([l, t, r, b]): [number, number, number, number] => [
+    Math.min(1, Math.max(0, l)),
+    Math.min(1, Math.max(0, t)),
+    Math.min(1, Math.max(0, r)),
+    Math.min(1, Math.max(0, b)),
+  ])
+  .nullish()
+  .transform((v) => v ?? undefined);
+
 const regionAwareOutputSchema = z.object({
   study: z
     .array(
       z.object({
-        title: z.string().min(1).max(500),
-        text: z.string().max(12000),
-        hindi: z.string().max(5000).default(''),
-        page: z.number().int().positive(),
-        bounds: z
-          .tuple([
-            z.number().min(0).max(1),
-            z.number().min(0).max(1),
-            z.number().min(0).max(1),
-            z.number().min(0).max(1),
-          ])
-          .optional(),
+        title: z
+          .union([z.string(), z.number(), z.null(), z.undefined()])
+          .transform((v) => (v == null || !String(v).trim() ? 'Study card' : String(v).slice(0, 500))),
+        text: safeStr(12000),
+        hindi: safeStr(5000),
+        page: z.coerce.number().int().positive().catch(1),
+        bounds: clampedBounds,
       }),
     )
     .max(100)
-    .default([]),
+    .nullish()
+    .transform((v) => v ?? []),
   questions: z
     .array(
       z.object({
         stem: z.string().min(1).max(12000),
-        passage: z.string().max(18000).default(''),
-        options: z.array(z.string().min(1).max(4000)).min(2).max(6),
-        correctIndex: z.number().int().nonnegative().default(0),
-        page: z.number().int().positive(),
-        explanation: z.string().max(4000).default(''),
-        solutionText: z.string().max(12000).optional(),
-        questionBounds: z
-          .tuple([
-            z.number().min(0).max(1),
-            z.number().min(0).max(1),
-            z.number().min(0).max(1),
-            z.number().min(0).max(1),
-          ])
-          .optional(),
-        solutionBounds: z
-          .tuple([
-            z.number().min(0).max(1),
-            z.number().min(0).max(1),
-            z.number().min(0).max(1),
-            z.number().min(0).max(1),
-          ])
-          .optional(),
+        passage: safeStr(18000),
+        options: z.array(z.union([z.string(), z.number()]).transform((v) => String(v).slice(0, 4000))).min(2).max(6),
+        correctIndex: z
+          .union([z.number(), z.string(), z.null(), z.undefined()])
+          .transform((v) => {
+            const n = Number(v);
+            return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0;
+          }),
+        page: z.coerce.number().int().positive().catch(1),
+        explanation: safeStr(4000),
+        solutionText: z
+          .union([z.string(), z.null(), z.undefined()])
+          .transform((v) => (v == null || !v.trim() ? undefined : v.slice(0, 12000))),
+        questionBounds: clampedBounds,
+        solutionBounds: clampedBounds,
       }),
     )
     .max(60)
-    .default([]),
+    .nullish()
+    .transform((v) => v ?? []),
 });
 
 /**

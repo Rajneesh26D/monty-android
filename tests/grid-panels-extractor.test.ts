@@ -1,10 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PageData, TextItem } from '../src/pdf/parser';
 import {
   detectGridGeometry,
   runGridPanelsExtractor,
   sliceGridPanels,
 } from '../src/pdf/extractors/gridPanels';
+import { resetAiVaultCacheForTests, saveAiVault } from '../src/services/aiKeys';
 
 function item(text: string, x: number, y: number): TextItem {
   return { text, x, y, width: text.length * 5, height: 10, fontName: 'F1' };
@@ -89,5 +90,93 @@ describe('Multi-panel 2x2 grid slicer & extractor', () => {
     expect(bank.questions[0].number).toBe(25);
     expect(bank.questions[0].questionRegion).toBeDefined();
     expect(bank.questions[0].solutionRegion).toBeDefined();
+  });
+
+  it('accepts study panels with questionNumber: 0 or null fields from AI models without throwing Zod errors', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    panels: [
+                      {
+                        panelIndex: 1,
+                        kind: 'study',
+                        title: 'Compound interest basics',
+                        summary: 'Principal * (1 + r/100)^t',
+                        hindi: null,
+                        questionNumber: 0,
+                        stem: '',
+                        options: [],
+                        correctIndex: null,
+                        explanation: null,
+                        solutionText: null,
+                        solutionSide: 'left',
+                      },
+                      {
+                        panelIndex: 2,
+                        kind: 'mcq',
+                        title: 'Q25',
+                        summary: '',
+                        hindi: '',
+                        questionNumber: 25,
+                        stem: 'Find CI on Rs 8192',
+                        options: ['1735', '1634', '1640', '1740'],
+                        correctIndex: 1,
+                        explanation: 'Tree method',
+                        solutionText: 'Step 1',
+                        solutionSide: 'left',
+                      },
+                    ],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      ),
+    );
+    await saveAiVault({
+      agents: [
+        {
+          id: 'or-test',
+          providerId: 'openrouter',
+          label: 'OpenRouter',
+          apiKey: 'sk-or-test',
+          model: 'nvidia/nemotron-3.5-super-vl:free',
+          enabled: true,
+          retired: false,
+          priority: 10,
+        },
+      ],
+      prefs: { timeoutSeconds: 30, retryOnce: false, retiredCloudProviders: [] },
+    });
+
+    const pages = [make2x2SlidePage(1)];
+    const fakePdf = {
+      count: 1,
+      image: async () => 'data:image/jpeg;base64,AAAA',
+    } as any;
+    const bank = await runGridPanelsExtractor({
+      pages,
+      cols: 2,
+      rows: 2,
+      area: 'maths',
+      bankId: 'bank-ai-zero',
+      jobId: 'job-ai-zero',
+      pdf: fakePdf,
+      progress: () => {},
+      captureVisualCrops: true,
+    });
+    vi.unstubAllGlobals();
+    resetAiVaultCacheForTests();
+    expect(bank.warnings).toEqual([]);
+    expect(bank.study.some((s) => s.title === 'Compound interest basics')).toBe(true);
+    expect(bank.questions.some((q) => q.number === 25 && q.answerId === '1')).toBe(true);
   });
 });

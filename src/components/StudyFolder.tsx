@@ -30,13 +30,15 @@ import {
   StickyNote,
   BarChart3,
   Wand2,
+  Download,
 } from 'lucide-react';
 import type { State } from '../../shared/types';
 import { uid } from '../../shared/types';
 import type { Folder, Attachment, Bank, Exam, MCQ, StudyItem } from '../../shared/monty';
 import type { Commit } from '../services/importer';
 import { addPractice, importPractice, readBank, saveBank } from '../services/workspace';
-import { removeAttachment } from '../storage/repository';
+import { download, readAttachment, removeAttachment } from '../storage/repository';
+import { pdfName } from '../services/openPdf';
 import { startExam, time, createExamSet } from '../core/exams';
 import { NotesPanel } from './NotesPanel';
 import { usePdfViewer } from './FileViewer';
@@ -880,6 +882,19 @@ export function StudyFolder({
                       )}
                       <button className="secondary" onClick={() => openPdf(file)}>
                         Open PDF
+                      </button>
+                      <button
+                        type="button"
+                        className="secondary"
+                        aria-label={`Download ${file.name}`}
+                        onClick={() =>
+                          void act(async () => {
+                            const { bytes } = await readAttachment(file.id);
+                            await download(bytes, pdfName(file.name), 'application/pdf');
+                          })
+                        }
+                      >
+                        <Download size={16} /> Download
                       </button>
                       {file.bankId && (
                         <button className="text-button" onClick={() => setReview(file)}>

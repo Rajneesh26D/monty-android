@@ -15,3 +15,4 @@ release/
 *.keystore
 signing.properties
 backups/
+.netlify/

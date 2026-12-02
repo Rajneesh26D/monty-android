@@ -24,22 +24,50 @@ export interface GridGeometry {
   reason: string;
 }
 
+const safeStr = (max: number) =>
+  z
+    .union([z.string(), z.number(), z.null(), z.undefined()])
+    .transform((v) => (v == null ? '' : String(v).slice(0, max)));
+
+const optionalPositiveInt = z
+  .union([z.number(), z.string(), z.null(), z.undefined()])
+  .transform((v) => {
+    if (v == null || v === '') return undefined;
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : undefined;
+  });
+
+const optionalNonNegativeInt = z
+  .union([z.number(), z.string(), z.null(), z.undefined()])
+  .transform((v) => {
+    if (v == null || v === '') return undefined;
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : undefined;
+  });
+
 const panelAiResponseSchema = z.object({
   panels: z
     .array(
       z.object({
-        panelIndex: z.number().int().positive(),
-        kind: z.enum(['study', 'mcq', 'skip']),
-        title: z.string().max(400).default(''),
-        summary: z.string().max(12000).default(''),
-        hindi: z.string().max(5000).default(''),
-        questionNumber: z.number().int().positive().optional(),
-        stem: z.string().max(12000).default(''),
-        options: z.array(z.string().max(2000)).max(6).default([]),
-        correctIndex: z.number().int().min(0).max(5).optional(),
-        explanation: z.string().max(4000).default(''),
-        solutionText: z.string().max(12000).default(''),
-        solutionSide: z.enum(['left', 'right', 'top', 'bottom', 'full']).default('left'),
+        panelIndex: z.coerce.number().int().positive(),
+        kind: z.enum(['study', 'mcq', 'skip']).catch('study'),
+        title: safeStr(400),
+        summary: safeStr(12000),
+        hindi: safeStr(5000),
+        questionNumber: optionalPositiveInt,
+        stem: safeStr(12000),
+        options: z
+          .array(z.union([z.string(), z.number()]).transform((v) => String(v).slice(0, 2000)))
+          .nullish()
+          .transform((v) => v ?? []),
+        correctIndex: optionalNonNegativeInt,
+        explanation: safeStr(4000),
+        solutionText: safeStr(12000),
+        solutionSide: z
+          .enum(['left', 'right', 'top', 'bottom', 'full'])
+          .nullish()
+          .transform((v) => v ?? 'left')
+          .catch('left'),
       }),
     )
     .max(20),
@@ -279,7 +307,7 @@ Classify each panel carefully:
 - If the box is a concept explanation, formula sheet, title card, diagram, or worked example without multiple-choice options: set kind:"study", write a clear title, readable summary of text/formulas/examples, and hindi summary if Hindi appears.
 - Skip only blank/empty boxes (kind:"skip").
 ${customPrompt ? `\nUSER CUSTOM INSTRUCTIONS:\n${customPrompt}\n` : ''}
-Return strict JSON: {"panels":[{"panelIndex":1,"kind":"study","title":"...","summary":"...","hindi":"","questionNumber":1,"stem":"","options":[],"correctIndex":0,"explanation":"","solutionText":"","solutionSide":"left"}]}`;
+Return strict JSON: {"panels":[{"panelIndex":1,"kind":"study","title":"...","summary":"...","hindi":"","questionNumber":null,"stem":"","options":[],"correctIndex":null,"explanation":"","solutionText":"","solutionSide":"left"}]}`;
 
   const BATCH_SIZE = 4;
   let aiExhausted = false;

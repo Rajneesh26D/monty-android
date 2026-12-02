@@ -145,8 +145,16 @@ async function httpPost(
       if (timedOut)
         throw new ProviderCallError(408, `Timed out after ${Math.round(timeoutMs / 1000)}s.`, 'timeout');
       if (signal?.aborted) throw err;
-      // On hosted Web builds, fall back to authenticated /api/ai-proxy if browser CORS blocked the direct call.
+      // On hosted Web/Netlify builds, fall back to /api/ai-proxy if browser CORS blocked the direct call.
       if (cloudEnabled) return await runFetch(true);
+      if (typeof location !== 'undefined' && /^https?:$/i.test(location.protocol)) {
+        try {
+          const proxied = await runFetch(true);
+          if (proxied.status !== 404) return proxied;
+        } catch {
+          // Proxy endpoint unavailable; throw original direct error.
+        }
+      }
       throw err;
     }
   } finally {

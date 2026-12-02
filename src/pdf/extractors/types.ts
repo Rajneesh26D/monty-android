@@ -43,18 +43,19 @@ export const aiStrategyPlanSchema = z.object({
     'column-notes',
     'ai-custom-plan',
   ]),
-  reason: z.string().max(400).default(''),
+  reason: z.string().max(400).nullish().transform((v) => v ?? ''),
   grid: z
     .object({
-      cols: z.number().int().min(1).max(4).default(2),
-      rows: z.number().int().min(1).max(4).default(2),
+      cols: z.coerce.number().int().min(1).max(4).default(2),
+      rows: z.coerce.number().int().min(1).max(4).default(2),
     })
-    .optional(),
-  splitQuestionAndSolution: z.boolean().default(true),
-  attachVisualCrops: z.boolean().default(true),
-  outputFocus: z.enum(['mixed', 'mcq', 'study', 'vocab']).default('mixed'),
-  panelCropSample: z.array(pdfRegionSchema).max(16).optional(),
-  refinedPrompt: z.string().max(2500).default(''),
+    .nullish()
+    .transform((v) => v ?? undefined),
+  splitQuestionAndSolution: z.boolean().nullish().transform((v) => v ?? true),
+  attachVisualCrops: z.boolean().nullish().transform((v) => v ?? true),
+  outputFocus: z.enum(['mixed', 'mcq', 'study', 'vocab']).nullish().transform((v) => v ?? 'mixed').catch('mixed'),
+  panelCropSample: z.array(pdfRegionSchema).max(16).nullish().transform((v) => v ?? undefined),
+  refinedPrompt: z.string().max(2500).nullish().transform((v) => v ?? ''),
 });
 
 export type AiStrategyPlan = z.infer<typeof aiStrategyPlanSchema>;

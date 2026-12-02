@@ -1,5 +1,5 @@
 {
-  "versionCode": 20403,
-  "versionName": "2.4.3",
-  "notes": "Fix OpenRouter free model discovery, vision routing, and cascade fast-fail (no 429/batch retry loops), upgrade PDF & image viewer with Fit page, zoom +/-, rotation, pinch-zoom & custom crop, and polish mobile focus boundaries and AI provider search UI."
+  "versionCode": 20404,
+  "versionName": "2.4.4",
+  "notes": "Fix 2x2 slide & AI extractor Zod schemas (tolerate questionNumber: 0 and null/out-of-range fields), add PDF & note Download buttons in Notes, Practice, and Vocabulary on web and mobile, and add Netlify web hosting + /api/ai-proxy function."
 }

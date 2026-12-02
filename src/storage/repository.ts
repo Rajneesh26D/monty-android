@@ -224,12 +224,13 @@ export async function clearToken() {
 }
 export async function download(bytes: Uint8Array, name: string, type: string) {
   if (native) {
+    const safeName = name.replace(/[/\\]/g, '_') || 'download';
     const file = await Filesystem.writeFile({
-      path: name,
+      path: safeName,
       data: base64(bytes),
       directory: Directory.Cache,
     });
-    await Share.share({ title: name, url: file.uri, dialogTitle: 'Save a backup' });
+    await Share.share({ title: name, url: file.uri, dialogTitle: 'Save ' + name });
   } else {
     const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type }));
     const a = document.createElement('a');
