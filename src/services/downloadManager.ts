@@ -171,6 +171,127 @@ export async function abortSaveTarget(target: SaveTarget) {
   }
 }
 
+/**
+ * An already-open destination that accepts bytes incrementally. Exporters can write a stream
+ * (for example a ZIP assembled one entry at a time) without first holding the whole file in RAM.
+ */
+export interface SaveStream {
+  write(chunk: Uint8Array): Promise<void>;
+  close(): Promise<string>;
+  abort(): Promise<void>;
+  readonly bytesWritten: number;
+}
+
+/** Open a SaveTarget for incremental writes. */
+export async function openSaveStream(
+  target: SaveTarget,
+  name: string,
+  type: string,
+): Promise<SaveStream> {
+  if (target.kind === 'android-session') {
+    let written = 0;
+    let closed = false;
+    return {
+      get bytesWritten() {
+        return written;
+      },
+      async write(chunk: Uint8Array) {
+        if (closed) throw new Error('This save session is already closed.');
+        // The Android bridge carries base64 strings, so keep each call small even when the
+        // ZIP writer hands over a multi-megabyte chunk.
+        for (let offset = 0; offset < chunk.length; offset += 256 * 1024) {
+          const end = Math.min(chunk.length, offset + 256 * 1024);
+          const res = await nativeSaver.writeSaveChunk({
+            session: target.session,
+            data: toBase64Chunk(chunk.subarray(offset, end)),
+          });
+          written = res.written;
+        }
+      },
+      async close() {
+        if (closed) return target.displayName;
+        closed = true;
+        try {
+          const done = await nativeSaver.finishSave({ session: target.session });
+          written = done.bytes || written;
+          return done.displayName || target.displayName;
+        } catch (error) {
+          await nativeSaver.cancelSave({ session: target.session }).catch(() => {});
+          throw error;
+        }
+      },
+      async abort() {
+        if (closed) return;
+        closed = true;
+        await nativeSaver.cancelSave({ session: target.session }).catch(() => {});
+      },
+    };
+  }
+
+  if (target.kind === 'web-writable') {
+    const writable = await target.handle.createWritable();
+    let written = 0;
+    let closed = false;
+    return {
+      get bytesWritten() {
+        return written;
+      },
+      async write(chunk: Uint8Array) {
+        if (closed) throw new Error('This save session is already closed.');
+        await writable.write(new Uint8Array(chunk));
+        written += chunk.length;
+      },
+      async close() {
+        if (closed) return target.displayName;
+        closed = true;
+        try {
+          await writable.close();
+          return target.displayName;
+        } catch (error) {
+          await writable.abort?.().catch(() => {});
+          throw error;
+        }
+      },
+      async abort() {
+        if (closed) return;
+        closed = true;
+        await writable.abort?.().catch(() => {});
+      },
+    };
+  }
+
+  const chunks: Uint8Array[] = [];
+  let written = 0;
+  let closed = false;
+  return {
+    get bytesWritten() {
+      return written;
+    },
+    async write(chunk: Uint8Array) {
+      if (closed) throw new Error('This save session is already closed.');
+      chunks.push(new Uint8Array(chunk));
+      written += chunk.length;
+    },
+    async close() {
+      if (closed) return target.displayName || name;
+      closed = true;
+      const url = URL.createObjectURL(new Blob(chunks as unknown as BlobPart[], { type }));
+      chunks.length = 0;
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      return target.displayName || name;
+    },
+    async abort() {
+      if (closed) return;
+      closed = true;
+      chunks.length = 0;
+    },
+  };
+}
+
 /** Stream bytes in chunks to a chosen SaveTarget with real byte progress callbacks. */
 export async function writeToSaveTarget(
   target: SaveTarget,
@@ -181,53 +302,19 @@ export async function writeToSaveTarget(
 ): Promise<string> {
   const total = bytes.length;
   onProgress?.(0, total);
-
-  if (target.kind === 'android-session') {
-    const chunkSize = 262144; // 256 KB per bridge call avoids large base64 strings
-    let written = 0;
-    try {
-      for (let offset = 0; offset < total; offset += chunkSize) {
-        const chunk = bytes.subarray(offset, Math.min(total, offset + chunkSize));
-        const res = await nativeSaver.writeSaveChunk({
-          session: target.session,
-          data: toBase64Chunk(chunk),
-        });
-        written = res.written;
-        onProgress?.(written, total);
-      }
-      const done = await nativeSaver.finishSave({ session: target.session });
-      onProgress?.(total, total);
-      return done.displayName || target.displayName;
-    } catch (error) {
-      await nativeSaver.cancelSave({ session: target.session }).catch(() => {});
-      throw error;
+  const stream = await openSaveStream(target, name, type);
+  try {
+    const chunkSize = target.kind === 'android-session' ? 262144 : 1024 * 1024;
+    for (let offset = 0; offset < total; offset += chunkSize) {
+      const end = Math.min(total, offset + chunkSize);
+      await stream.write(bytes.subarray(offset, end));
+      onProgress?.(stream.bytesWritten, total);
     }
+    const savedName = await stream.close();
+    onProgress?.(total, total);
+    return savedName;
+  } catch (error) {
+    await stream.abort();
+    throw error;
   }
-
-  if (target.kind === 'web-writable') {
-    const writable = await target.handle.createWritable();
-    const chunkSize = 1024 * 1024;
-    try {
-      for (let offset = 0; offset < total; offset += chunkSize) {
-        const end = Math.min(total, offset + chunkSize);
-        const slice = bytes.subarray(offset, end);
-        await writable.write(new Uint8Array(slice));
-        onProgress?.(end, total);
-      }
-      await writable.close();
-      return target.displayName;
-    } catch (error) {
-      await writable.abort?.().catch(() => {});
-      throw error;
-    }
-  }
-
-  const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type }));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  a.click();
-  onProgress?.(total, total);
-  setTimeout(() => URL.revokeObjectURL(url), 30000);
-  return target.displayName || name;
 }
