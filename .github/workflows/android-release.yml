@@ -100,7 +100,27 @@ jobs:
             release/update.json
             release/SHA256SUMS.txt
           retention-days: 30
+      - name: Upload this branch build to a draft release
+        if: github.ref != 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.name }}
+        run: |
+          tag="v$VERSION"
+          monty_draft_state=$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null || echo missing)
+          if [ "$monty_draft_state" = false ]; then
+            echo "Release $tag is already published. This branch build stays in the run artifacts."
+            exit 0
+          fi
+          if [ "$monty_draft_state" = missing ]; then
+            gh release create "$tag" --draft --target "$GITHUB_SHA" \
+              --title "Monty $VERSION (branch build)" \
+              --notes "Draft build from \`${GITHUB_REF_NAME}\` at ${GITHUB_SHA}. Test this APK before it is published."
+          fi
+          gh release upload "$tag" release/*.apk release/update.json release/SHA256SUMS.txt --clobber
+
       - name: Publish a complete GitHub release
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.name }}
@@ -127,6 +147,7 @@ jobs:
           fi
           gh release edit "$tag" --draft=false --latest
       - name: Publish the phone download and update service
+        if: github.ref == 'refs/heads/main'
         run: node scripts/publish-mobile-release.mjs
       - name: Remove temporary signing key
         if: always()
