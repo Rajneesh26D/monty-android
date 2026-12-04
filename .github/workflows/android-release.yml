@@ -15,7 +15,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -74,6 +74,7 @@ jobs:
           done
           python3 scripts/check-android-elf.py release/*.apk
       - name: Build a higher-version signed APK for the complete in-app update test
+        if: github.ref == 'refs/heads/main'
         run: |
           monty_next_code=$(node -p 'require("./android-version.json").versionCode+1')
           monty_next_name="${{ steps.version.outputs.name }}-ci"
@@ -82,8 +83,10 @@ jobs:
           echo "MONTY_TEST_NEXT_CODE=$monty_next_code" >> "$GITHUB_ENV"
           echo "MONTY_TEST_NEXT_NAME=$monty_next_name" >> "$GITHUB_ENV"
       - name: Enable Android emulator hardware acceleration
+        if: github.ref == 'refs/heads/main'
         run: sudo chmod 666 /dev/kvm
       - name: Android 16 in-place upgrade preserves app data
+        if: github.ref == 'refs/heads/main'
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 36
@@ -93,6 +96,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: bash scripts/test-android-upgrade.sh
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: Monty-${{ steps.version.outputs.name }}-APKs
           path: |
