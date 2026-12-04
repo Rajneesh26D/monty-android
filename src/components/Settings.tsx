@@ -65,6 +65,74 @@ export function Settings({
         <ArrowLeft size={18} /> Back
       </button>
       <h1>Settings</h1>
+      <section className="panel settings-backup">
+        <h2>
+          <Download size={18} aria-hidden="true" /> Backup &amp; restore
+        </h2>
+        <p className="muted">
+          Save your subjects, folders, PDFs, notes, practice, bookmarks and results in one archive.
+          Restoring replaces this device’s library, so export a copy first.
+        </p>
+        <div className="settings-action-stack">
+          <button
+            className="secondary full"
+            disabled={busy}
+            onClick={() =>
+              void action(async () => {
+                const saved = await exportBackup(state);
+                if (saved) notify('Backup saved to your chosen location.');
+              })
+            }
+          >
+            <Download size={18} /> Export backup
+          </button>
+          <button
+            className="secondary full"
+            disabled={busy}
+            onClick={() => input.current?.click()}
+          >
+            <Upload size={18} /> Restore backup
+          </button>
+        </div>
+        <input
+          ref={input}
+          hidden
+          type="file"
+          accept=".zip,.json"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (
+              file &&
+              confirm(
+                cloudEnabled
+                  ? 'Replace your library and results with this backup? If connected, the restored library also syncs to your other devices. Export a backup first to keep the current data.'
+                  : 'Replace this device’s library and results with this backup? Export a backup first if you want to keep them.',
+              )
+            )
+              void action(async () => {
+                const transfer = beginTransfer('restore', file.name);
+                try {
+                  const restored = await importBackup(file, (p) => {
+                    transfer.update(p.stage, p.percent, p.detail);
+                  });
+                  await clearToken();
+                  await onUpdate(restored);
+                  setConnected(false);
+                  setUrl('');
+                  transfer.finish(
+                    'Backup restored',
+                    `${Object.keys(restored.monty?.folders ?? {}).length} folders`,
+                  );
+                  notify('Backup restored.');
+                } catch (err) {
+                  transfer.fail(err instanceof Error ? err.message : 'Restore failed.');
+                  throw err;
+                }
+              });
+          }}
+        />
+      </section>
       <AppearanceSettings />
       <section className="panel">
         <h2>Feedback</h2>
@@ -94,60 +162,6 @@ export function Settings({
       />
       {cloudEnabled && <CloudSettings notify={notify} />}
       {androidUpdates && <Updates />}
-      <section className="panel">
-        <h2>Backup & restore</h2>
-        <p className="muted">Save a copy of your subjects, folders, PDFs, notes, practice, bookmarks, and results.</p>
-        <button
-          className="secondary full"
-          disabled={busy}
-          onClick={() =>
-            void action(async () => {
-              const saved = await exportBackup(state);
-              if (saved) notify('Backup saved to your chosen location.');
-            })
-          }
-        >
-          <Download size={18} /> Export backup
-        </button>
-        <button className="secondary full" disabled={busy} onClick={() => input.current?.click()}>
-          <Upload size={18} /> Restore backup
-        </button>
-        <input
-          ref={input}
-          hidden
-          type="file"
-          accept=".zip,.json"
-          onChange={(e) => {
-            const file = e.target.files?.[0];
-            e.target.value = '';
-            if (
-              file &&
-              confirm(
-                cloudEnabled
-                  ? 'Replace your library and results with this backup? If connected, the restored library also syncs to your other devices. Export a backup first to keep the current data.'
-                  : 'Replace this device’s library and results with this backup? Export a backup first if you want to keep them.',
-              )
-            )
-              void action(async () => {
-                const transfer = beginTransfer('restore', file.name);
-                try {
-                  const restored = await importBackup(file, (p) => {
-                    transfer.update(p.stage, p.percent, p.detail);
-                  });
-                  await clearToken();
-                  await onUpdate(restored);
-                  setConnected(false);
-                  setUrl('');
-                  transfer.finish('Backup restored', `${Object.keys(restored.monty?.folders ?? {}).length} folders`);
-                  notify('Backup restored.');
-                } catch (err) {
-                  transfer.fail(err instanceof Error ? err.message : 'Restore failed.');
-                  throw err;
-                }
-              });
-          }}
-        />
-      </section>
       {import.meta.env.VITE_HOSTED === 'true' && (
         <section className="panel">
           <h2>Keep an offline copy</h2>

@@ -14,6 +14,7 @@ import './navigation.css';
 import './study-design.css';
 import './tokens.css';
 import './mobile-design.css';
+import './material.css';
 import { initializeAppearance } from './services/appearance';
 document.documentElement.classList.add(
   Capacitor.isNativePlatform() ? 'platform-native' : 'platform-web',

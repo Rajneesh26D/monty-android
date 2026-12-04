@@ -1,0 +1,785 @@
+/* Material 3-inspired surface polish, loaded after the base design layers.
+   Keeps every existing selector and focus/contrast contract; it only retunes the
+   shapes, tonal containers, elevation and touch rhythm so phone layouts feel
+   native on Android. Avoids modern blend/filter features that older WebViews lack. */
+
+:root {
+  --m3-shape-xs: 8px;
+  --m3-shape-sm: 12px;
+  --m3-shape-md: 16px;
+  --m3-shape-lg: 22px;
+  --m3-shape-xl: 28px;
+  --m3-elev-1: 0 1px 2px rgba(0, 0, 0, 0.2), 0 1px 3px 1px rgba(0, 0, 0, 0.12);
+  --m3-elev-2: 0 2px 6px rgba(0, 0, 0, 0.26), 0 1px 2px rgba(0, 0, 0, 0.24);
+  --m3-elev-3: 0 12px 32px rgba(0, 0, 0, 0.36);
+  --m3-state-layer: rgba(255, 255, 255, 0.07);
+}
+
+:root[data-surface='light'] {
+  --m3-elev-1: 0 1px 2px rgba(20, 22, 31, 0.07), 0 1px 3px rgba(20, 22, 31, 0.1);
+  --m3-elev-2: 0 2px 8px rgba(20, 22, 31, 0.12), 0 1px 2px rgba(20, 22, 31, 0.08);
+  --m3-elev-3: 0 14px 34px rgba(20, 22, 31, 0.18);
+  --m3-state-layer: rgba(20, 22, 31, 0.06);
+}
+
+/* --------------------------------------------------------------------------
+   Type & rhythm
+   -------------------------------------------------------------------------- */
+body {
+  letter-spacing: 0.002em;
+}
+
+h1,
+h2,
+h3,
+.hero-copy h1,
+.dashboard-section-heading h2 {
+  font-family: inherit;
+}
+
+h1 {
+  font-size: clamp(27px, 7vw, 36px);
+  font-weight: 700;
+  letter-spacing: -0.032em;
+  line-height: 1.16;
+}
+
+h2 {
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+
+.app-shell.monty-shell {
+  --page-gutter: 18px;
+  --page-top: 16px;
+  --page-bottom: 24px;
+}
+
+.app-shell > main {
+  scroll-padding-bottom: 96px;
+}
+
+/* --------------------------------------------------------------------------
+   Top app bar
+   -------------------------------------------------------------------------- */
+.app-shell.monty-shell > .app-header,
+.native-shell .app-header,
+.web-shell .app-header {
+  height: calc(60px + var(--sat));
+  min-height: calc(60px + var(--sat));
+  padding-top: var(--sat);
+  background: var(--surface-1);
+  border-bottom: 1px solid var(--line);
+}
+
+.app-brand {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.app-brand > svg {
+  width: 34px;
+  height: 34px;
+  padding: 7px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.header-location {
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.navigation-toggle {
+  border-radius: 999px;
+}
+
+.navigation-toggle:hover {
+  background: var(--m3-state-layer);
+}
+
+/* --------------------------------------------------------------------------
+   Home: tonal hero, metric tiles, subject cards and list rows
+   -------------------------------------------------------------------------- */
+.dashboard-hero,
+.native-shell .dashboard-hero,
+.web-shell .dashboard-hero {
+  min-height: 0;
+  padding: 26px 24px;
+  border-radius: var(--m3-shape-xl);
+  border: 1px solid var(--line);
+  background:
+    radial-gradient(130% 130% at 100% 0%, var(--accent-soft) 0%, rgba(0, 0, 0, 0) 58%),
+    var(--surface-1);
+  box-shadow: var(--m3-elev-1);
+}
+
+.dashboard-kicker {
+  color: var(--accent);
+  font-size: 10px;
+  letter-spacing: 1.7px;
+}
+
+.dashboard-kicker > span {
+  background: var(--accent);
+}
+
+.hero-copy h1 {
+  margin: 12px 0 10px;
+  font-size: clamp(31px, 8.4vw, 44px);
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.035em;
+}
+
+.hero-copy > p {
+  max-width: 48ch;
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+.dashboard-stats {
+  gap: 10px;
+  margin: 14px 0 24px;
+}
+
+.dashboard-stat,
+.native-shell .dashboard-stat,
+.web-shell .dashboard-stat {
+  align-items: center;
+  gap: 11px;
+  min-height: 76px;
+  padding: 13px 14px;
+  border-radius: var(--m3-shape-lg);
+  border: 1px solid var(--line);
+  background: var(--surface-1);
+  box-shadow: var(--m3-elev-1);
+}
+
+.dashboard-stat strong {
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+}
+
+.dashboard-stat > div > span {
+  margin-top: 3px;
+  font-size: 10px;
+  font-weight: 550;
+  line-height: 1.4;
+}
+
+.stat-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 14px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.dashboard-stat:nth-child(2) .stat-icon {
+  background: var(--review-soft);
+  color: var(--review);
+}
+
+.dashboard-stat:nth-child(3) .stat-icon {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.dashboard-stat:nth-child(4) .stat-icon {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.dashboard-section-heading {
+  margin: 26px 0 14px;
+}
+
+.dashboard-section-heading h2 {
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.028em;
+}
+
+.dashboard-section-heading .eyebrow {
+  color: var(--accent);
+  font-size: 9px;
+  letter-spacing: 1.5px;
+}
+
+.dashboard-subjects {
+  gap: 12px;
+}
+
+.dashboard-subjects .subject-card,
+.native-shell .subject-card,
+.web-shell .subject-card {
+  min-height: 112px;
+  padding: 18px;
+  gap: 16px;
+  border-radius: var(--m3-shape-lg);
+  border: 1px solid var(--line);
+  background: var(--surface-1);
+  box-shadow: var(--m3-elev-1);
+}
+
+.dashboard-subjects .subject-card.english,
+.dashboard-subjects .subject-card.maths,
+.dashboard-subjects .subject-card.reading {
+  background: var(--surface-1);
+}
+
+.dashboard-subjects .subject-symbol {
+  width: 56px;
+  height: 56px;
+  border-radius: 18px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.dashboard-subjects .subject-card.maths .subject-symbol {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.dashboard-subjects .subject-card.reading .subject-symbol {
+  background: var(--review-soft);
+  color: var(--review);
+}
+
+.dashboard-subjects .subject-card small {
+  font-size: 9px;
+  letter-spacing: 1.1px;
+  font-weight: 650;
+}
+
+.dashboard-subjects .subject-card strong {
+  font-family: inherit;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+
+.dashboard-subjects .subject-card p {
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.subject-arrow {
+  right: 18px;
+  top: 18px;
+}
+
+.category-card,
+.article-banner-card {
+  border-radius: var(--m3-shape-lg);
+  border: 1px solid var(--line);
+  background: var(--surface-1);
+  box-shadow: var(--m3-elev-1);
+}
+
+.article-banner-card {
+  margin-top: 12px;
+  padding: 16px 18px;
+}
+
+.article-banner-card > svg:first-child {
+  color: var(--accent);
+}
+
+.recent-topic-grid {
+  gap: 9px;
+}
+
+.recent-topic {
+  min-height: 66px;
+  padding: 13px 14px;
+  border-radius: var(--m3-shape-md);
+  border: 1px solid var(--line);
+  background: var(--surface-1);
+  box-shadow: none;
+}
+
+.recent-topic strong {
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.recent-topic small {
+  margin-top: 4px;
+  font-size: 10px;
+}
+
+.recent-topic-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 14px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.continue-card {
+  min-height: 76px;
+  padding: 14px 16px;
+  border-radius: var(--m3-shape-lg);
+  border: 1px solid var(--line);
+  background: var(--surface-1);
+  box-shadow: var(--m3-elev-1);
+}
+
+.continue-badge {
+  width: 46px;
+  height: 46px;
+  border-radius: 15px;
+}
+
+/* --------------------------------------------------------------------------
+   Cards, panels and buttons
+   -------------------------------------------------------------------------- */
+.panel,
+.document-card,
+.test-card,
+.folder-card,
+.word-card,
+.attachment-card,
+.ai-agent-card,
+.provider-dropdown,
+.agent-status-bar,
+.appearance-panel {
+  border-radius: var(--m3-shape-lg);
+  border: 1px solid var(--line);
+  background: var(--surface-1);
+  box-shadow: var(--m3-elev-1);
+}
+
+/* Beat the shell-level radius declarations in mobile-design.css. */
+.native-shell .panel,
+.web-shell .panel,
+.native-shell .document-card,
+.web-shell .document-card,
+.native-shell .test-card,
+.web-shell .test-card,
+.native-shell .folder-card,
+.web-shell .folder-card,
+.native-shell .word-card,
+.web-shell .word-card,
+.native-shell .category-card,
+.web-shell .category-card {
+  border-radius: var(--m3-shape-lg);
+  background: var(--surface-1);
+}
+
+.panel {
+  padding: 20px;
+}
+
+.panel > h2 {
+  font-size: 19px;
+  letter-spacing: -0.025em;
+}
+
+.panel > .muted {
+  margin-bottom: 16px;
+  line-height: 1.6;
+}
+
+button.primary,
+button.secondary,
+.primary,
+.secondary {
+  min-height: 48px;
+  padding: 12px 20px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  transition:
+    background var(--duration-fast) var(--ease-standard),
+    box-shadow var(--duration-fast) var(--ease-standard),
+    transform var(--duration-fast) var(--ease-standard);
+}
+
+.primary {
+  background: var(--accent-solid);
+  color: var(--on-accent);
+  box-shadow: var(--m3-elev-1);
+}
+
+.primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  box-shadow: var(--m3-elev-2);
+}
+
+.secondary {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid transparent;
+}
+
+.secondary:hover:not(:disabled) {
+  background: var(--accent-soft);
+  box-shadow: var(--m3-elev-1);
+}
+
+.primary:active:not(:disabled),
+.secondary:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.back-button,
+.text-button {
+  min-height: 44px;
+  border-radius: 999px;
+  padding: 8px 14px;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.back-button:hover,
+.text-button:hover {
+  background: var(--m3-state-layer);
+}
+
+.icon-button {
+  border-radius: 999px;
+}
+
+.icon-button:hover {
+  background: var(--m3-state-layer);
+}
+
+/* --------------------------------------------------------------------------
+   Form fields
+   -------------------------------------------------------------------------- */
+input:not([type='checkbox']):not([type='radio']):not([type='file']),
+textarea,
+select {
+  min-height: 50px;
+  padding: 12px 14px;
+  border-radius: var(--m3-shape-sm);
+  border: 1px solid transparent;
+  background: var(--surface-2);
+  color: var(--text);
+  transition:
+    border-color var(--duration-fast) var(--ease-standard),
+    box-shadow var(--duration-fast) var(--ease-standard);
+}
+
+input:not([type='checkbox']):not([type='radio']):not([type='file']):focus,
+textarea:focus,
+select:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--text-muted);
+}
+
+.search-input input,
+.provider-search input,
+.key-input-row input {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  color: var(--text);
+}
+
+.field {
+  gap: 7px;
+}
+
+/* --------------------------------------------------------------------------
+   Folder tabs, segmented controls and sheets
+   -------------------------------------------------------------------------- */
+.folder-nav,
+.segmented {
+  border-radius: 999px;
+}
+
+.folder-nav > button,
+.segmented > button {
+  border-radius: 999px;
+}
+
+.folder-nav button.selected,
+.segmented button.selected {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.bottom-sheet,
+.editor-modal,
+.timer-dialog,
+dialog.reader-import {
+  border-radius: var(--m3-shape-xl);
+}
+
+/* --------------------------------------------------------------------------
+   Settings: calmer grouping and a prominent backup card
+   -------------------------------------------------------------------------- */
+.settings-page {
+  gap: 14px;
+}
+
+.settings-page > h1 {
+  margin: 0 0 4px;
+}
+
+.settings-page > .panel {
+  padding: 20px;
+}
+
+.settings-backup {
+  border-left: 3px solid var(--accent);
+}
+
+/* themes.css sets a 3-class panel border, so match its specificity. */
+.app-shell .settings-page > .settings-backup {
+  border-left: 3px solid var(--accent);
+}
+
+.settings-backup > h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-backup > h2 svg {
+  color: var(--accent);
+  flex: none;
+}
+
+.settings-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.settings-action-stack {
+  display: grid;
+  gap: 10px;
+}
+
+.settings-backup .secondary {
+  justify-content: flex-start;
+  padding-inline: 18px;
+  min-height: 52px;
+}
+
+.settings-backup .secondary svg {
+  margin-right: 2px;
+}
+
+.settings-page .footnote {
+  line-height: 1.65;
+}
+
+/* --------------------------------------------------------------------------
+   Phone layouts: floating navigation bar and one-handed spacing
+   -------------------------------------------------------------------------- */
+@media (max-width: 599px) {
+  .app-shell.monty-shell {
+    --page-gutter: 16px;
+    --page-top: 14px;
+  }
+
+  .app-shell.monty-shell > .app-header {
+    gap: 8px;
+    padding-inline: 12px;
+  }
+
+  .app-brand > span {
+    display: none;
+  }
+
+  .app-brand > svg {
+    width: 32px;
+    height: 32px;
+    padding: 6px;
+  }
+
+  .dashboard-hero,
+  .native-shell .dashboard-hero,
+  .web-shell .dashboard-hero {
+    padding: 22px 20px;
+    border-radius: 24px;
+  }
+
+  .hero-copy h1 {
+    font-size: clamp(29px, 8.6vw, 36px);
+  }
+
+  .hero-copy > p {
+    font-size: 13px;
+  }
+
+  .dashboard-stats {
+    gap: 8px;
+    margin: 12px 0 22px;
+  }
+
+  .dashboard-stat,
+  .native-shell .dashboard-stat,
+  .web-shell .dashboard-stat {
+    min-height: 72px;
+    padding: 12px;
+    gap: 9px;
+    border-radius: 18px;
+  }
+
+  .stat-icon {
+    width: 38px;
+    height: 38px;
+    border-radius: 12px;
+  }
+
+  .dashboard-stat strong {
+    font-size: 22px;
+  }
+
+  .dashboard-section-heading h2 {
+    font-size: 22px;
+  }
+
+  .dashboard-subjects .subject-card,
+  .native-shell .subject-card,
+  .web-shell .subject-card {
+    min-height: 100px;
+    padding: 16px;
+    gap: 14px;
+    border-radius: 20px;
+  }
+
+  .dashboard-subjects .subject-symbol {
+    width: 52px;
+    height: 52px;
+    border-radius: 16px;
+  }
+
+  .dashboard-subjects .subject-card strong {
+    font-size: 22px;
+  }
+
+  .panel {
+    padding: 18px;
+    border-radius: 20px;
+  }
+
+  .mobile-shell-nav {
+    left: 12px;
+    right: 12px;
+    bottom: calc(10px + var(--sab));
+    height: 72px;
+    padding: 3px 6px;
+    border: 1px solid var(--line);
+    border-top: 1px solid var(--line);
+    border-radius: 24px;
+    background: var(--surface-2);
+    box-shadow: var(--m3-elev-3);
+    justify-content: space-between;
+    gap: 2px;
+  }
+
+  .mobile-nav-item {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 60px;
+    padding: 4px 2px;
+    gap: 3px;
+    border-radius: 18px;
+  }
+
+  .mobile-nav-pill {
+    width: 52px;
+    height: 30px;
+    border-radius: 999px;
+    transition: background var(--duration-base) var(--ease-standard);
+  }
+
+  .mobile-nav-item.is-active .mobile-nav-pill {
+    background: var(--accent-soft);
+  }
+
+  .mobile-nav-label {
+    font-size: 10.5px;
+    font-weight: 600;
+    line-height: 1.1;
+  }
+
+  .mobile-nav-item.is-active .mobile-nav-label {
+    font-weight: 700;
+  }
+
+  .app-shell.monty-shell:has(.mobile-shell-nav) main {
+    padding-bottom: calc(106px + var(--sab));
+  }
+}
+
+@media (min-width: 600px) and (max-width: 1023px) {
+  .mobile-shell-nav {
+    width: calc(88px + var(--sal));
+    padding: 16px 8px calc(16px + var(--sab)) var(--sal);
+    background: var(--surface-1);
+    border-right: 1px solid var(--line);
+    gap: 8px;
+  }
+
+  .mobile-nav-item {
+    width: 100%;
+    border-radius: 18px;
+  }
+
+  .mobile-nav-pill {
+    width: 54px;
+    height: 32px;
+  }
+
+  .app-shell.monty-shell:has(.mobile-shell-nav) main {
+    padding-left: calc(88px + var(--sal) + 20px);
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Larger screens keep the content comfortable rather than stretched
+   -------------------------------------------------------------------------- */
+@media (min-width: 1024px) {
+  .app-shell.monty-shell {
+    --page-gutter: 26px;
+  }
+
+  .dashboard-hero,
+  .native-shell .dashboard-hero,
+  .web-shell .dashboard-hero {
+    padding: 34px 36px;
+  }
+
+  .dashboard-subjects .subject-card,
+  .native-shell .subject-card,
+  .web-shell .subject-card {
+    min-height: 132px;
+    padding: 24px;
+  }
+
+  .panel {
+    padding: 24px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .primary,
+  .secondary,
+  .mobile-nav-pill,
+  .bottom-sheet,
+  .app-shell > main {
+    animation: none;
+    transition: none;
+  }
+}

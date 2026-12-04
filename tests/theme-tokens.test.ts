@@ -66,9 +66,12 @@ describe('Surface x Accent WCAG token contrast', () => {
   it('mobile CSS avoids color-mix() and backdrop-filter for older Android WebViews', () => {
     const tokensCss = readFileSync(new URL('../src/tokens.css', import.meta.url), 'utf8');
     const mobileCss = readFileSync(new URL('../src/mobile-design.css', import.meta.url), 'utf8');
+    const materialCss = readFileSync(new URL('../src/material.css', import.meta.url), 'utf8');
     expect(tokensCss).not.toMatch(/color-mix\(/i);
     expect(tokensCss).not.toMatch(/backdrop-filter/i);
     expect(mobileCss).not.toMatch(/color-mix\(/i);
     expect(mobileCss).not.toMatch(/backdrop-filter/i);
+    expect(materialCss).not.toMatch(/color-mix\(/i);
+    expect(materialCss).not.toMatch(/backdrop-filter/i);
   });
 });
