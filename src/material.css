@@ -399,7 +399,6 @@ button.secondary,
   font-weight: 650;
   letter-spacing: 0.01em;
   transition:
-    background var(--duration-fast) var(--ease-standard),
     box-shadow var(--duration-fast) var(--ease-standard),
     transform var(--duration-fast) var(--ease-standard);
 }
@@ -480,6 +479,15 @@ select:focus {
 input::placeholder,
 textarea::placeholder {
   color: var(--text-muted);
+}
+
+/* The reader sets --text to its own palette but keeps the app surface tokens, so its
+   form fields must use the reader background too or the text becomes unreadable. */
+.reading-app input:not([type='checkbox']):not([type='radio']):not([type='file']),
+.reading-app textarea,
+.reading-app select {
+  background: var(--reader-bg);
+  border-color: var(--reader-border);
 }
 
 .search-input input,
