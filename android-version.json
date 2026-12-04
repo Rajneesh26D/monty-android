@@ -1,5 +1,5 @@
 {
-  "versionCode": 20405,
-  "versionName": "2.4.5",
-  "notes": "Add Android Save-As location picker with chunked export/download progress banner, offline/unpaired backup restore support, and Google-Drive-style FileViewer with 5% zoom steps."
+  "versionCode": 20500,
+  "versionName": "2.5.0",
+  "notes": "Streaming backup export/restore (large libraries, chunked Android writes, safe partial-restore cleanup), fix Android secure storage so AI keys and the device token no longer overwrite each other, refresh provider/model catalogs, and apply a Material 3-inspired UI with a clearer Backup & restore card."
 }
