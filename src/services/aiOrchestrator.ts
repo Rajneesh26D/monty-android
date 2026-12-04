@@ -246,7 +246,7 @@ export async function runWithAgentFallback<T>(options: {
         .filter((h) => h.status === 'failed')
         .map((h) => `${h.agentLabel} (${h.model}): ${h.detail}`)
         .join(' | ')
-    : 'No active AI API keys configured.';
+    : 'No active AI key is configured. Add one in Settings → AI Agents, or connect this phone to use the cloud agents.';
   emitAgentStatus({
     active: false,
     taskLabel: options.taskLabel,

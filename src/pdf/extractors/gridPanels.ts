@@ -1,8 +1,10 @@
 import { z } from 'zod';
 import type { Area, Bank, MCQ, PdfRegion, StudyItem } from '../../../shared/monty';
 import type { Progress } from '../../services/importer';
-import { runCustomJsonAi } from '../../services/api';
+import { extractGeneral, runCustomJsonAi } from '../../services/api';
 import { AggregateAgentError } from '../../services/aiOrchestrator';
+import { canUseConnectedCloudAi } from '../../services/cloud';
+import type { GeneralOutput } from '../../../shared/general';
 import { linesOf, type PageData } from '../parser';
 import { readingText } from '../readingText';
 import type { openPdf } from '../reader';
@@ -264,6 +266,131 @@ function localFallbackPanelItem(panel: PanelSlice, bankId: string): { study?: St
   };
 }
 
+const CLOUD_PANEL_BATCH = 3;
+
+const CLOUD_PANEL_INSTRUCTION =
+  'One slide panel. Return one study card or one MCQ. Use this page number.';
+
+function cloudPanelPages(
+  batch: PanelSlice[],
+  panelPages: { number: number; text: string; image: string }[],
+  customPrompt?: string,
+) {
+  const byIndex = new Map(panelPages.map((page) => [page.number, page]));
+  const instructions = [CLOUD_PANEL_INSTRUCTION, customPrompt?.trim()].filter(Boolean).join('\n');
+  return batch.map((panel) => {
+    const page = byIndex.get(panel.index)!;
+    return {
+      number: panel.index,
+      text: `${instructions}\n${panel.text}`.slice(0, 30000),
+      image: page.image,
+    };
+  });
+}
+
+function panelLooksLikeQuestion(text: string): boolean {
+  return (
+    /(?:^|\n)\s*Q\.?\s*\d{1,4}\b/i.test(text) ||
+    [...text.matchAll(/(?:^|\n)\s*[a-dA-D][.)]\s+\S/g)].length >= 2
+  );
+}
+
+function mapCloudOutputToPanels(
+  output: GeneralOutput,
+  batch: PanelSlice[],
+): z.infer<typeof panelAiResponseSchema>['panels'] {
+  const panels: z.infer<typeof panelAiResponseSchema>['panels'] = [];
+  for (const panel of batch) {
+    const study = output.study.filter((item) => item.page === panel.index);
+    // The general prompt also invents practice questions from notes. Keep a panel as an
+    // MCQ only when the source panel itself looks like a question, otherwise preserve the
+    // slide's study content.
+    const question = panelLooksLikeQuestion(panel.text)
+      ? output.questions.find(
+          (item) => item.page === panel.index && item.options.length >= 2,
+        )
+      : undefined;
+    if (question) {
+      const sourceNumber = panel.text.match(/(?:^|\n)\s*Q\.?\s*(\d{1,4})\b/i);
+      panels.push({
+        panelIndex: panel.index,
+        kind: 'mcq',
+        title: study[0]?.title ?? `Slide ${panel.index}`,
+        summary:
+          study
+            .map((item) => item.text.trim())
+            .filter(Boolean)
+            .join('\n\n')
+            .slice(0, 12000) || question.stem,
+        hindi: study[0]?.hindi ?? '',
+        questionNumber: sourceNumber ? Number(sourceNumber[1]) : panel.index,
+        stem: question.stem,
+        options: question.options,
+        correctIndex: question.correctIndex,
+        explanation: question.explanation || question.sourceSolution?.text || '',
+        solutionText: question.sourceSolution?.text || question.explanation || '',
+        solutionSide: 'full',
+      });
+      continue;
+    }
+    if (!study.length) continue;
+    panels.push({
+      panelIndex: panel.index,
+      kind: 'study',
+      title: study[0].title,
+      summary: study
+        .map((item) => item.text.trim())
+        .filter(Boolean)
+        .join('\n\n')
+        .slice(0, 12000),
+      hindi: study
+        .map((item) => item.hindi.trim())
+        .filter(Boolean)
+        .join('\n')
+        .slice(0, 5000),
+      questionNumber: undefined,
+      stem: '',
+      options: [],
+      correctIndex: undefined,
+      explanation: '',
+      solutionText: '',
+      solutionSide: 'full',
+    });
+  }
+  return panels;
+}
+
+/**
+ * Uses the connected backend's built-in cloud agents (Gemini / InferX / OpenRouter)
+ * when no personal key is available. /api/extract accepts at most three pages per call,
+ * so panels are sent in small groups while keeping each panel's own page number.
+ */
+async function extractPanelsViaCloud(options: {
+  batch: PanelSlice[];
+  panelPages: { number: number; text: string; image: string }[];
+  area: Area;
+  customPrompt?: string;
+  signal?: AbortSignal;
+}): Promise<z.infer<typeof panelAiResponseSchema>> {
+  const { batch, panelPages, area, customPrompt, signal } = options;
+  const pages = cloudPanelPages(batch, panelPages, customPrompt);
+  const panels: z.infer<typeof panelAiResponseSchema>['panels'] = [];
+  for (let i = 0; i < pages.length; i += CLOUD_PANEL_BATCH) {
+    if (signal?.aborted) throw new Error('Import paused. Completed panels are saved.');
+    const output = await extractGeneral(
+      {
+        area,
+        task: 'study',
+        skipLocalAgents: true,
+        pages: pages.slice(i, i + CLOUD_PANEL_BATCH),
+      },
+      signal,
+    );
+    panels.push(...mapCloudOutputToPanels(output, batch.slice(i, i + CLOUD_PANEL_BATCH)));
+  }
+  return { panels };
+}
+
 /**
  * Extracts multi-panel grid PDFs cleanly: every panel becomes its own mobile-ready study slide card
  * or interactive MCQ with cropped question/handwritten-solution visual regions.
@@ -309,11 +436,12 @@ Classify each panel carefully:
 ${customPrompt ? `\nUSER CUSTOM INSTRUCTIONS:\n${customPrompt}\n` : ''}
 Return strict JSON: {"panels":[{"panelIndex":1,"kind":"study","title":"...","summary":"...","hindi":"","questionNumber":null,"stem":"","options":[],"correctIndex":null,"explanation":"","solutionText":"","solutionSide":"left"}]}`;
 
-  const BATCH_SIZE = 4;
+  let batchSize = 4;
   let aiExhausted = false;
-  for (let i = 0; i < panels.length; i += BATCH_SIZE) {
+  let cloudPanelsOnly = false;
+  for (let i = 0; i < panels.length; ) {
     if (signal?.aborted) throw new Error('Import paused. Completed panels are saved.');
-    const batch = panels.slice(i, i + BATCH_SIZE);
+    const batch = panels.slice(i, i + batchSize);
     const cacheKey = `grid-panel-v1-${bankId}-${cols}x${rows}-${batch[0].index}-${batch.at(-1)!.index}`;
     progress(
       `Extracting slide panels ${batch[0].index}–${batch.at(-1)!.index} of ${panels.length}`,
@@ -324,8 +452,8 @@ Return strict JSON: {"panels":[{"panelIndex":1,"kind":"study","title":"...","sum
       () => undefined,
     );
     if (!parsedBatch && !aiExhausted) {
-      try {
-        const panelPages = await Promise.all(
+      const buildPanelPages = () =>
+        Promise.all(
           batch.map(async (panel) => {
             const pageMeta = pages.find((p) => p.number === panel.page)!;
             const [l, t, r, b] = panel.region.bounds;
@@ -342,25 +470,64 @@ Return strict JSON: {"panels":[{"panelIndex":1,"kind":"study","title":"...","sum
             };
           }),
         );
-        const aiRes = await runCustomJsonAi({
-          taskLabel: `Extract slides ${batch[0].index}–${batch.at(-1)!.index}`,
-          systemPrompt,
-          userPrompt: JSON.stringify({
-            panelIndices: batch.map((p) => p.index),
-          }),
-          pages: panelPages,
-          maxTokens: 10000,
-          signal,
-          validate: (raw) => panelAiResponseSchema.parse(raw),
-        });
-        parsedBatch = aiRes.result;
-        await saveJob(cacheKey, parsedBatch).catch(() => {});
-      } catch (err) {
-        if (signal?.aborted) throw err;
-        if (err instanceof AggregateAgentError) aiExhausted = true;
-        warnings.push(
-          `Slides ${batch[0].index}–${batch.at(-1)!.index}: used offline box fallback (${err instanceof Error ? err.message : 'AI unavailable'}).`,
-        );
+      let panelPages: Awaited<ReturnType<typeof buildPanelPages>> | undefined;
+      let localError: unknown;
+      if (!cloudPanelsOnly) {
+        try {
+          panelPages = await buildPanelPages();
+          const aiRes = await runCustomJsonAi({
+            taskLabel: `Extract slides ${batch[0].index}–${batch.at(-1)!.index}`,
+            systemPrompt,
+            userPrompt: JSON.stringify({
+              panelIndices: batch.map((p) => p.index),
+            }),
+            pages: panelPages,
+            maxTokens: 10000,
+            signal,
+            validate: (raw) => panelAiResponseSchema.parse(raw),
+          });
+          parsedBatch = aiRes.result;
+          await saveJob(cacheKey, parsedBatch).catch(() => {});
+        } catch (err) {
+          if (signal?.aborted) throw err;
+          localError = err;
+        }
+      }
+      if (!parsedBatch) {
+        const cloudAvailable =
+          (cloudPanelsOnly || localError instanceof AggregateAgentError) &&
+          (await canUseConnectedCloudAi());
+        if (cloudAvailable) {
+          try {
+            panelPages ??= await buildPanelPages();
+            parsedBatch = await extractPanelsViaCloud({
+              batch,
+              panelPages,
+              area,
+              customPrompt,
+              signal,
+            });
+            cloudPanelsOnly = true;
+            batchSize = CLOUD_PANEL_BATCH;
+            await saveJob(cacheKey, parsedBatch).catch(() => {});
+          } catch (cloudError) {
+            if (signal?.aborted) throw cloudError;
+            aiExhausted = true;
+            warnings.push(
+              `Slides ${batch[0].index}–${batch.at(-1)!.index}: cloud AI failed (${cloudError instanceof Error ? cloudError.message : 'AI unavailable'}).`,
+            );
+          }
+        } else if (cloudPanelsOnly) {
+          aiExhausted = true;
+          warnings.push(
+            `Slides ${batch[0].index}–${batch.at(-1)!.index}: connect this phone or add an AI key to extract slides.`,
+          );
+        } else if (localError) {
+          if (localError instanceof AggregateAgentError) aiExhausted = true;
+          warnings.push(
+            `Slides ${batch[0].index}–${batch.at(-1)!.index}: used offline box fallback (${localError instanceof Error ? localError.message : 'AI unavailable'}).`,
+          );
+        }
       }
     }
 
@@ -419,6 +586,7 @@ Return strict JSON: {"panels":[{"panelIndex":1,"kind":"study","title":"...","sum
         });
       }
     }
+    i += batch.length;
   }
 
   return {

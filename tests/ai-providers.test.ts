@@ -232,6 +232,17 @@ describe('Auto cascade, Gemma compatibility, Retire & Retry-Once fallback engine
     ).rejects.toBeInstanceOf(AggregateAgentError);
     expect(calls).toBe(2); // 1 per provider key (no retry and no futile cascade after 401 auth rejection)
   });
+
+  it('explains how to enable AI when no personal key is configured', async () => {
+    await expect(
+      runWithAgentFallback({
+        taskLabel: 'No keys test',
+        systemPrompt: 'sys',
+        userPrompt: 'usr',
+        validate: (raw) => raw,
+      }),
+    ).rejects.toThrow(/Add one in Settings → AI Agents/);
+  });
 });
 
 describe('Settings AI Dashboard & PdfImportSheet rendering', () => {

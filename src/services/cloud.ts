@@ -13,6 +13,21 @@ export function mobileConnection() {
   });
   return cached;
 }
+
+/**
+ * True when the built-in cloud agents can serve a request right now. The hosted web
+ * build always can; the Android app needs an unexpired paired-device token.
+ */
+export async function canUseConnectedCloudAi(): Promise<boolean> {
+  if (import.meta.env.VITE_HOSTED === 'true') return true;
+  if (!mobileCloud) return false;
+  try {
+    const connection = await mobileConnection();
+    return !!connection && connection.expiresAt > Date.now();
+  } catch {
+    return false;
+  }
+}
 export async function siteFetch(path: string, options: RequestInit = {}) {
   if (!/^[A-Za-z0-9_/?=&%.-]+$/.test(path) || path.startsWith('/') || path.includes('..'))
     throw new Error('Invalid API path.');

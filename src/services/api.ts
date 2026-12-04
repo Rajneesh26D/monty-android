@@ -192,7 +192,26 @@ export async function extractGeneral(
     );
   }
   try {
-    const json = await request('/api/extract', payload, {}, 180000, signal);
+    // The shared backend's /api/extract prompt is fixed, so carry user instructions in
+    // the first page's text. This also works with older deployed backends that do not
+    // know about customPrompt.
+    const cloudPayload = customPrompt?.trim()
+      ? {
+          ...payload,
+          pages: payload.pages.map((page, index) =>
+            index === 0
+              ? {
+                  ...page,
+                  text: `USER CUSTOM INSTRUCTIONS:\n${customPrompt.trim()}\n\n${page.text}`.slice(
+                    0,
+                    30000,
+                  ),
+                }
+              : page,
+          ),
+        }
+      : payload;
+    const json = await request('/api/extract', cloudPayload, {}, 180000, signal);
     const { generalOutputSchema } = await import('../../shared/general');
     return generalOutputSchema.parse(json);
   } catch (backendError) {

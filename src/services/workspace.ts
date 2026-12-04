@@ -26,6 +26,8 @@ import { QuestionParser } from '../pdf/questions';
 import { repairMathBank } from '../core/repairMathBank';
 import { extractGeneral } from './api';
 import { AggregateAgentError } from './aiOrchestrator';
+import { loadAiVault } from './aiKeys';
+import { canUseConnectedCloudAi } from './cloud';
 import { recoverMaths } from './mathsRecovery';
 import type { Commit, Progress } from './importer';
 import type { GeneralOutput } from '../../shared/general';
@@ -35,6 +37,13 @@ import { planPdfExtractionStrategy, runAiGuidedExtractor } from '../pdf/extracto
 const banks = new Map<string, Bank>();
 const bankLoads = new Map<string, Promise<Bank>>();
 const repairAttempts = new Map<string, number>();
+
+/** True when the user has at least one enabled personal AI key configured. */
+async function hasActivePersonalAgent(): Promise<boolean> {
+  const vault = await loadAiVault();
+  return vault.agents.some((a) => a.enabled && !a.retired && a.apiKey.trim());
+}
+
 export async function readBank(id: string) {
   const cached = banks.get(id);
   if (
@@ -255,10 +264,34 @@ async function processPractice(
     const customOverride = extraction.extractorOverride;
     const captureVisualCrops = extraction.captureVisualCrops !== false;
 
-    if (
+    const wantsGridPanels =
       customOverride === 'grid-panels' ||
-      (extraction.mode === 'default' && detectedGrid && detectedGrid.confidence >= 0.8)
-    ) {
+      (extraction.mode === 'default' && !!detectedGrid && detectedGrid.confidence >= 0.8);
+    const wantsCustomAi =
+      extraction.mode === 'custom' &&
+      (customOverride === 'ai-custom-plan' ||
+        customOverride === 'passage-rc' ||
+        customOverride === 'column-notes' ||
+        (customOverride === 'auto' && !!extraction.customPrompt?.trim()));
+    const customCloudOnly =
+      wantsCustomAi && !(await hasActivePersonalAgent()) && (await canUseConnectedCloudAi());
+
+    if (customCloudOnly) {
+      // The strategy router needs a JSON-plan prompt, which the shared backend does not
+      // expose. Cloud agents can still run page extraction, which is real AI content
+      // instead of offline placeholders. Grid/slide PDFs keep their panel layout and use
+      // the extractor's own cloud fallback.
+      bank = await generalBank(
+        pages,
+        folder.area,
+        bankId,
+        id,
+        pdf,
+        progress,
+        signal,
+        extraction,
+      );
+    } else if (wantsGridPanels) {
       const cols = detectedGrid?.cols ?? 2;
       const rows = detectedGrid?.rows ?? 2;
       bank = await runGridPanelsExtractor({
@@ -274,13 +307,7 @@ async function processPractice(
         captureVisualCrops,
         signal,
       });
-    } else if (
-      extraction.mode === 'custom' &&
-      (customOverride === 'ai-custom-plan' ||
-        customOverride === 'passage-rc' ||
-        customOverride === 'column-notes' ||
-        (customOverride === 'auto' && extraction.customPrompt?.trim()))
-    ) {
+    } else if (wantsCustomAi) {
       progress('Inspecting PDF with AI strategy router…', 56);
       let plan: Awaited<ReturnType<typeof planPdfExtractionStrategy>> = null;
       if (customOverride === 'auto') {

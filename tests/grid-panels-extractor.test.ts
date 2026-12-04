@@ -7,6 +7,12 @@ import {
 } from '../src/pdf/extractors/gridPanels';
 import { resetAiVaultCacheForTests, saveAiVault } from '../src/services/aiKeys';
 
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  resetAiVaultCacheForTests();
+});
+
 function item(text: string, x: number, y: number): TextItem {
   return { text, x, y, width: text.length * 5, height: 10, fontName: 'F1' };
 }
@@ -178,5 +184,70 @@ describe('Multi-panel 2x2 grid slicer & extractor', () => {
     expect(bank.warnings).toEqual([]);
     expect(bank.study.some((s) => s.title === 'Compound interest basics')).toBe(true);
     expect(bank.questions.some((q) => q.number === 25 && q.answerId === '1')).toBe(true);
+  });
+
+  it('uses the connected cloud agents for slide panels when no personal key is configured', async () => {
+    vi.stubEnv('VITE_HOSTED', 'true');
+    const study = [
+      { title: 'Compound interest', text: 'CI = P(1+r)^t - P', hindi: '', page: 1 },
+      { title: 'Pascal ratio', text: 'Ratio method for 3 years', hindi: '', page: 3 },
+      { title: 'Multiplying factor', text: 'MF = (1+r)^t', hindi: '', page: 4 },
+    ];
+    const questions = [
+      {
+        stem: 'Find CI on Rs 8192',
+        passage: '',
+        options: ['1735', '1634', '1640', '1740'],
+        correctIndex: 1,
+        page: 2,
+        evidence: 'Find CI',
+        generated: true,
+        explanation: 'Tree method',
+      },
+    ];
+    const requests: { url: string; body: any }[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: any, init: any) => {
+        const body = JSON.parse(init.body);
+        requests.push({ url: String(url), body });
+        const requested = new Set<number>(body.pages.map((p: any) => p.number));
+        return new Response(
+          JSON.stringify({
+            study: study.filter((item) => requested.has(item.page)),
+            questions: questions.filter((item) => requested.has(item.page)),
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }),
+    );
+
+    const pages = [make2x2SlidePage(1)];
+    const fakePdf = {
+      count: 1,
+      image: async () => 'data:image/jpeg;base64,AAAA',
+    } as any;
+    const bank = await runGridPanelsExtractor({
+      pages,
+      cols: 2,
+      rows: 2,
+      area: 'maths',
+      bankId: 'bank-cloud',
+      jobId: 'job-cloud',
+      pdf: fakePdf,
+      progress: () => {},
+      captureVisualCrops: true,
+    });
+
+    expect(requests.length).toBeGreaterThan(0);
+    expect(requests.every((r) => r.url === '/api/extract')).toBe(true);
+    expect(requests[0].body.pages.length).toBeLessThanOrEqual(3);
+    expect(bank.warnings).toEqual([]);
+    expect(bank.study.map((s) => s.title)).toEqual(
+      expect.arrayContaining(['Compound interest', 'Pascal ratio', 'Multiplying factor']),
+    );
+    expect(bank.questions).toHaveLength(1);
+    expect(bank.questions[0].number).toBe(25);
+    expect(bank.questions[0].answerId).toBe('1');
   });
 });

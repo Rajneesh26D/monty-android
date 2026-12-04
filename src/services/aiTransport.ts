@@ -79,31 +79,57 @@ async function httpPost(
 
   // On Android APK, CapacitorHttp bypasses WebView CORS limits natively.
   if (Capacitor.isNativePlatform()) {
-    const timer = new Promise<never>((_, reject) =>
-      setTimeout(
-        () => reject(new ProviderCallError(408, `Timed out after ${Math.round(timeoutMs / 1000)}s.`, 'timeout')),
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let onAbort: (() => void) | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () =>
+          reject(
+            new ProviderCallError(
+              408,
+              `Timed out after ${Math.round(timeoutMs / 1000)}s.`,
+              'timeout',
+            ),
+          ),
         timeoutMs,
-      ),
-    );
-    const req = CapacitorHttp.request({
-      url,
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...headers },
-      data: body,
-      connectTimeout: Math.min(20000, timeoutMs),
-      readTimeout: timeoutMs,
+      );
     });
-    const res = await Promise.race([req, timer]);
-    const text = typeof res.data === 'string' ? res.data : JSON.stringify(res.data ?? {});
-    let parsed: any = res.data;
-    if (typeof res.data === 'string') {
-      try {
-        parsed = JSON.parse(res.data);
-      } catch {
-        parsed = { raw: res.data };
+    // CapacitorHttp has no native abort/cancel call, so reject the logical request
+    // immediately on Pause and ignore any late response. This keeps Stop instant and
+    // prevents a paused import from continuing into the next page/batch.
+    const aborted = new Promise<never>((_, reject) => {
+      onAbort = () =>
+        reject(new ProviderCallError(undefined, 'Cancelled by user.', 'network'));
+      if (signal?.aborted) onAbort();
+      else signal?.addEventListener('abort', onAbort, { once: true });
+    });
+    try {
+      const res = await Promise.race([
+        CapacitorHttp.request({
+          url,
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...headers },
+          data: body,
+          connectTimeout: Math.min(20000, timeoutMs),
+          readTimeout: timeoutMs,
+        }),
+        timeout,
+        aborted,
+      ]);
+      const text = typeof res.data === 'string' ? res.data : JSON.stringify(res.data ?? {});
+      let parsed: any = res.data;
+      if (typeof res.data === 'string') {
+        try {
+          parsed = JSON.parse(res.data);
+        } catch {
+          parsed = { raw: res.data };
+        }
       }
+      return { status: res.status, data: parsed, text };
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (onAbort) signal?.removeEventListener('abort', onAbort);
     }
-    return { status: res.status, data: parsed, text };
   }
 
   const controller = new AbortController();
