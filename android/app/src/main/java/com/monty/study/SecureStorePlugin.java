@@ -14,7 +14,12 @@ import javax.crypto.spec.GCMParameterSpec;
 public class SecureStorePlugin extends Plugin {
     private static final String ALIAS = "monty-device-token";
     private String entry(PluginCall call) {
-        return "cloud".equals(call.getString("key")) ? "cloud" : "token";
+        String key = call.getString("key");
+        if (key == null || key.isEmpty() || "token".equals(key)) return "token";
+        if ("cloud".equals(key)) return "cloud";
+        // Namespace every other key so AI keys, cloud sessions and future secrets cannot
+        // overwrite the device pairing token (the old plugin mapped them all to "token").
+        return "key:" + key;
     }
     private SecretKey key() throws Exception {
         KeyStore store = KeyStore.getInstance("AndroidKeyStore");
@@ -44,7 +49,9 @@ public class SecureStorePlugin extends Plugin {
     @PluginMethod public void set(PluginCall call) {
         try {
             String value = call.getString("value");
-            if (value == null || value.length() > 4096) throw new IllegalArgumentException();
+            // A multi-agent AI vault easily exceeds the old 4096-character cap. Keep a
+            // generous safety bound instead of rejecting legitimate vaults.
+            if (value == null || value.length() > 8_000_000) throw new IllegalArgumentException();
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.ENCRYPT_MODE, key());
             String encrypted = Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP) + ":" +

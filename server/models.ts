@@ -6,14 +6,14 @@ import { aiResponseSchema, discoverySchema, type ProcessRequest } from '../share
 import { SYSTEM_PROMPT, DISCOVERY_PROMPT, ENRICH_PROMPT } from './prompt';
 export const PRIORITY = [
   'nvidia/nemotron-3.5-super-vl:free',
-  'nvidia/nemotron-3-ultra-550b-a55b:free',
   'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
-  'nvidia/nemotron-3.5-lightning:free',
   'google/gemma-4-31b-it:free',
   'google/gemma-4-26b-a4b-it:free',
-  'recursive/flint-v1.0:free',
+  'particle-ai/particle-1:free',
+  'nvidia/nemotron-3-ultra-550b-a55b:free',
+  'nvidia/nemotron-3.5-lightning:free',
+  'recursive/flint-v1.1:free',
   'liquid/lfm-3-1.7b:free',
-  'nvidia/nemotron-3-super-120b-a12b:free',
   'baidu/ernie-5.5-flash-preview:free',
 ];
 interface Model {

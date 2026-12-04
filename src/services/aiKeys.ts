@@ -3,6 +3,7 @@ import { Capacitor } from '@capacitor/core';
 import { openDB } from 'idb';
 import { SecureStore } from './secure';
 import { getProviderSpec, type ProviderId } from '../../shared/ai-providers';
+import { looksLikeAiVault } from '../../shared/ai-vault';
 
 export interface AgentUsageStats {
   calls: number;
@@ -131,6 +132,20 @@ export async function loadAiVault(): Promise<StoredVault> {
     } catch {
       parsed = null;
     }
+    if (!parsed) {
+      // The old Android plugin stored every non-cloud key in the device-token entry.
+      // Recover a vault that was written there before it is mistaken for a token.
+      try {
+        const legacy = await SecureStore.get({ key: 'token' });
+        if (legacy.value && looksLikeAiVault(legacy.value)) {
+          parsed = JSON.parse(legacy.value);
+          await SecureStore.set({ key: STORAGE_KEY, value: legacy.value });
+          await SecureStore.remove({ key: 'token' });
+        }
+      } catch {
+        // A failed migration must not stop the app from opening; retry on the next load.
+      }
+    }
   } else if (typeof indexedDB !== 'undefined') {
     try {
       const db = await openPrivateDb();
@@ -153,7 +168,7 @@ export async function loadAiVault(): Promise<StoredVault> {
 /** Persists personal API keys locally on this device only (never synced or exported). */
 export async function saveAiVault(vault: StoredVault): Promise<StoredVault> {
   const normalized = normalizeVault(vault);
-  memoryCache = normalized;
+  // Write first: a failed save must not leave the UI showing agents that were never stored.
   if (Capacitor.isNativePlatform()) {
     await SecureStore.set({ key: STORAGE_KEY, value: JSON.stringify(normalized) });
   } else if (typeof indexedDB !== 'undefined') {
@@ -162,6 +177,7 @@ export async function saveAiVault(vault: StoredVault): Promise<StoredVault> {
   } else if (typeof localStorage !== 'undefined') {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
   }
+  memoryCache = normalized;
   for (const listener of listeners) listener(normalized);
   return normalized;
 }

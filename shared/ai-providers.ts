@@ -170,10 +170,11 @@ export const AI_PROVIDERS: readonly ProviderSpec[] = [
     models: [
       { id: 'auto:free', label: 'Auto Free Catalog (Ranked Fallback)', vision: true, free: true, inputPerMillionUsd: 0, outputPerMillionUsd: 0 },
       { id: 'nvidia/nemotron-3.5-super-vl:free', label: 'Nemotron 3.5 Super VL (Free Vision)', vision: true, free: true, inputPerMillionUsd: 0, outputPerMillionUsd: 0 },
+      { id: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free', label: 'Nemotron 3 Nano Omni (Free Vision)', vision: true, free: true, inputPerMillionUsd: 0, outputPerMillionUsd: 0 },
       { id: 'nvidia/nemotron-3-ultra-550b-a55b:free', label: 'Nemotron 3 Ultra 550B (Free)', vision: false, free: true, inputPerMillionUsd: 0, outputPerMillionUsd: 0 },
       { id: 'google/gemma-4-31b-it:free', label: 'Gemma 4 31B (Free)', vision: true, free: true, inputPerMillionUsd: 0, outputPerMillionUsd: 0 },
-      { id: 'google/gemini-2.5-flash', label: 'Gemini 2.5 Flash (OpenRouter)', vision: true, inputPerMillionUsd: 0.15, outputPerMillionUsd: 0.6 },
-      { id: 'anthropic/claude-sonnet-4', label: 'Claude Sonnet 4 (OpenRouter)', vision: true, inputPerMillionUsd: 3.0, outputPerMillionUsd: 15.0 },
+      { id: 'google/gemini-3-flash-preview', label: 'Gemini 3 Flash Preview (OpenRouter)', vision: true, inputPerMillionUsd: 0.3, outputPerMillionUsd: 2.5 },
+      { id: 'anthropic/claude-sonnet-4.5', label: 'Claude Sonnet 4.5 (OpenRouter)', vision: true, inputPerMillionUsd: 3.0, outputPerMillionUsd: 15.0 },
       { id: 'openai/gpt-4o', label: 'GPT-4o (OpenRouter)', vision: true, inputPerMillionUsd: 2.5, outputPerMillionUsd: 10.0 },
     ],
     defaultModel: 'auto:free',
