@@ -42,6 +42,7 @@ import { CloudStatus } from './components/CloudStatus';
 import { Settings } from './components/Settings';
 import { removeAttachment, removePdf } from './storage/repository';
 import { initializeUpdates } from './services/updates';
+import { UpdatePrompt } from './components/UpdatePrompt';
 import { mobileCloud, mobileConnection } from './services/cloud';
 const labels: Record<Area, string> = {
   maths: 'Maths',
@@ -55,6 +56,7 @@ export default function Monty() {
     <WorkspaceNavigationProvider>
       <MontyWorkspace />
       <NavigationError />
+      <UpdatePrompt />
     </WorkspaceNavigationProvider>
   );
 }

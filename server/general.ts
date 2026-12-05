@@ -20,11 +20,12 @@ export async function generalAI(
   const path = 'owner/general/v2-' + hash + '.json',
     cached = await bucket.get(path);
   if (cached) return cached.json();
-  const save = async (result: GeneralOutput) => {
-    await bucket.put(path, JSON.stringify(result), {
+  const save = async (result: GeneralOutput, provider: string, model: string) => {
+    const tagged: GeneralOutput = { ...result, provider, model };
+    await bucket.put(path, JSON.stringify(tagged), {
       httpMetadata: { contentType: 'application/json' },
     });
-    return result;
+    return tagged;
   };
   if (geminiKey) {
     try {
@@ -32,7 +33,7 @@ export async function generalAI(
         await geminiJSON(generalPrompt, { area: input.area }, geminiKey, fetcher, 65000, input.pages),
         input,
       );
-      return await save(result);
+      return await save(result, 'Gemini', 'gemini-flash-latest');
     } catch (error) {
       logProviderFailure('Gemini Flash', error);
     }
@@ -43,7 +44,7 @@ export async function generalAI(
         await inferxJSON(generalPrompt, input, inferxKey, fetcher, 40000),
         input,
       );
-      return await save(result);
+      return await save(result, 'InferX', 'deepseek-v4.1-flash-1017-basic');
     } catch (e) {
       if (!key) throw e;
     }
@@ -121,7 +122,7 @@ export async function generalAI(
         parseModelJSON(json.choices?.[0]?.message?.content ?? ''),
         input,
       );
-      return await save(result);
+      return await save(result, 'OpenRouter', m.id);
     } catch (e) {
       if (e instanceof APIError) throw e;
     }

@@ -95,10 +95,22 @@ public class UpdateActivity extends Activity {
                 });
                 show("verifying","Verifying the update’s version and signing key…");
                 UpdateService.verifyPackage(this,apk,manifest);
-                Intent installer=UpdateService.prepareInstall(this,apk);
-                runOnUiThread(()->openInstaller(installer));
+                runOnUiThread(()->openSessionInstaller());
             }catch(Exception e){error(e);}finally{running.set(false);}
         });
+    }
+    /** Uses the streaming PackageInstaller API, with the legacy intent as a fallback. */
+    private void openSessionInstaller(){
+        if(isFinishing()||isDestroyed())return;
+        try{
+            if(needsPermission()){permission(true);return;}
+            show("installing","Opening Android’s installer…");
+            installerOpened=true;installerPaused=false;
+            UpdateService.installWithSession(this,apk);
+        }catch(Exception e){
+            try{openInstaller(UpdateService.prepareInstall(this,apk));}
+            catch(Exception fallback){error(fallback);}
+        }
     }
     private void openInstaller(Intent intent){
         if(isFinishing()||isDestroyed())return;

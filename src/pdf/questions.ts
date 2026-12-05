@@ -1,5 +1,6 @@
 import type { Bank, MCQ } from '../../shared/monty';
 import { linesOf, type PageData, type TextItem } from './parser';
+import { splitOneMergedOption } from './optionSplit';
 // Source MCQs share an extractor across subject folders. Answer sheets are
 // collected separately from question columns, including mixed-content pages.
 type Row = { number: number; lines: string[]; page: number; pages: number[]; direction?: string };
@@ -180,13 +181,25 @@ export class QuestionParser {
       const body: string[] = [];
       for (const line of row.lines) {
         const m = line.match(option);
-        if (m)
-          choices.push({
-            id: String.fromCharCode(65 + index(m[1] || m[2])),
-            label: (m[1] || m[2]).toUpperCase(),
-            text: m[3],
-          });
-        else if (choices.length) choices.at(-1)!.text += ' ' + line;
+        if (m) {
+          const parts = splitOneMergedOption(line);
+          if (parts && parts.length > 1) {
+            // A single text line can carry several labelled options
+            // ("a) 2,120.50 b) 2,520.50"). Keep every choice instead of merging.
+            const base = index(m[1] || m[2]);
+            for (let k = 0; k < parts.length && base + k < 8; k++)
+              choices.push({
+                id: String.fromCharCode(65 + base + k),
+                label: String.fromCharCode(65 + base + k),
+                text: parts[k],
+              });
+          } else
+            choices.push({
+              id: String.fromCharCode(65 + index(m[1] || m[2])),
+              label: (m[1] || m[2]).toUpperCase(),
+              text: m[3],
+            });
+        } else if (choices.length) choices.at(-1)!.text += ' ' + line;
         else body.push(line);
       }
       const original = normal(row.lines.join(' '));

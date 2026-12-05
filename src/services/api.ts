@@ -2,7 +2,7 @@ import { aiResponseSchema, discoverySchema, type ProcessRequest } from '../../sh
 import { getToken, setToken } from '../storage/repository';
 import { mobileCloud, mobileConnection, siteFetch } from './cloud';
 import { loadAiVault } from './aiKeys';
-import { runWithAgentFallback } from './aiOrchestrator';
+import { runWithAgentFallback, emitAgentStatus } from './aiOrchestrator';
 import { PRIORITY, validateOutput } from '../../server/models';
 import { SYSTEM_PROMPT, DISCOVERY_PROMPT, ENRICH_PROMPT } from '../../server/prompt';
 import {
@@ -13,6 +13,11 @@ import {
 } from '../../shared/ai-validators';
 // Avoid newer AbortSignal static methods: Android 7-era WebViews only have
 // AbortController and abort events. Always release the timer and listener.
+function cloudProviderId(name?: string): 'gemini' | 'inferx' | 'openrouter' {
+  if (name === 'Gemini') return 'gemini';
+  if (name === 'InferX') return 'inferx';
+  return 'openrouter';
+}
 async function request(
   url: string,
   body: unknown,
@@ -195,6 +200,17 @@ export async function extractGeneral(
     // The shared backend's /api/extract prompt is fixed, so carry user instructions in
     // the first page's text. This also works with older deployed backends that do not
     // know about customPrompt.
+    emitAgentStatus({
+      active: true,
+      taskLabel: `Extract ${payload.area} content`,
+      agentLabel: 'Cloud backend',
+      model: 'Gemini → InferX → OpenRouter',
+      phase: 'running',
+      message: 'Trying the shared cloud agents…',
+      attempt: 1,
+      maxAttempts: 3,
+      history: [],
+    });
     const cloudPayload = customPrompt?.trim()
       ? {
           ...payload,
@@ -213,7 +229,30 @@ export async function extractGeneral(
       : payload;
     const json = await request('/api/extract', cloudPayload, {}, 180000, signal);
     const { generalOutputSchema } = await import('../../shared/general');
-    return generalOutputSchema.parse(json);
+    const parsed = generalOutputSchema.parse(json);
+    emitAgentStatus({
+      active: false,
+      taskLabel: `Extract ${payload.area} content`,
+      agentLabel: parsed.provider ? `Cloud ${parsed.provider}` : 'Cloud backend',
+      model: parsed.model ?? 'cloud model',
+      phase: 'succeeded',
+      message: parsed.model
+        ? `Cloud ${parsed.provider ?? 'backend'} (${parsed.model}) finished`
+        : 'Cloud backend finished',
+      attempt: 1,
+      maxAttempts: 1,
+      history: [
+        {
+          agentLabel: parsed.provider ? `Cloud ${parsed.provider}` : 'Cloud backend',
+          providerId: cloudProviderId(parsed.provider),
+          model: parsed.model ?? 'cloud model',
+          attempt: 1,
+          status: 'ok',
+          detail: 'Shared cloud agents',
+        },
+      ],
+    });
+    return parsed;
   } catch (backendError) {
     throw localError ?? backendError;
   }
@@ -252,9 +291,43 @@ export async function extractMaths(
     throw localError ?? new Error('All cloud and local AI agents are retired. Reactivate an agent in AI Agents Dashboard.');
   }
   try {
+    emitAgentStatus({
+      active: true,
+      taskLabel: 'Recover maths questions',
+      agentLabel: 'Cloud backend',
+      model: 'Gemini → InferX → OpenRouter',
+      phase: 'running',
+      message: 'Trying the shared cloud agents…',
+      attempt: 1,
+      maxAttempts: 3,
+      history: [],
+    });
     const json = await request('/api/extract', input, {}, 150000, signal);
     const { mathsOutputSchema } = await import('../../shared/maths-extraction');
-    return mathsOutputSchema.parse(json);
+    const parsed = mathsOutputSchema.parse(json);
+    emitAgentStatus({
+      active: false,
+      taskLabel: 'Recover maths questions',
+      agentLabel: parsed.provider ? `Cloud ${parsed.provider}` : 'Cloud backend',
+      model: parsed.model ?? 'cloud model',
+      phase: 'succeeded',
+      message: parsed.model
+        ? `Cloud ${parsed.provider ?? 'backend'} (${parsed.model}) finished`
+        : 'Cloud backend finished',
+      attempt: 1,
+      maxAttempts: 1,
+      history: [
+        {
+          agentLabel: parsed.provider ? `Cloud ${parsed.provider}` : 'Cloud backend',
+          providerId: cloudProviderId(parsed.provider),
+          model: parsed.model ?? 'cloud model',
+          attempt: 1,
+          status: 'ok',
+          detail: 'Shared cloud agents',
+        },
+      ],
+    });
+    return parsed;
   } catch (backendError) {
     throw localError ?? backendError;
   }

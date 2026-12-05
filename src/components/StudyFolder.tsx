@@ -31,12 +31,13 @@ import {
   BarChart3,
   Wand2,
   Download,
+  Upload,
 } from 'lucide-react';
 import type { State } from '../../shared/types';
 import { uid } from '../../shared/types';
 import type { Folder, Attachment, Bank, Exam, MCQ, StudyItem } from '../../shared/monty';
 import type { Commit } from '../services/importer';
-import { addPractice, importPractice, readBank, saveBank } from '../services/workspace';
+import { addPractice, addImportedQuiz, importPractice, readBank, saveBank } from '../services/workspace';
 import { downloadSavedFile, readAttachment, removeAttachment } from '../storage/repository';
 import { pdfName } from '../services/openPdf';
 import { startExam, time, createExamSet } from '../core/exams';
@@ -98,7 +99,9 @@ export function StudyFolder({
     error?: string;
   } | null>(null);
   const controller = useRef<AbortController | null>(null),
-    upload = useRef<HTMLInputElement>(null);
+    upload = useRef<HTMLInputElement>(null),
+    quizUpload = useRef<HTMLInputElement>(null);
+  const [importingQuiz, setImportingQuiz] = useState(false);
   const w = state.monty!,
     math = folder.area === 'maths';
   const files = Object.values(w.attachments)
@@ -927,12 +930,41 @@ export function StudyFolder({
           <>
             <div className="page-heading">
               <h1>{math ? 'Tests' : 'Quiz'}</h1>
-              {math && (
-                <button className="secondary" onClick={() => setMathSaved(true)}>
-                  <Bookmark size={15} /> Test bookmarks
+              <div className="page-heading-actions">
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={importingQuiz}
+                  onClick={() => quizUpload.current?.click()}
+                >
+                  <Upload size={15} /> {importingQuiz ? 'Importing…' : 'Import quiz'}
                 </button>
-              )}
+                {math && (
+                  <button className="secondary" onClick={() => setMathSaved(true)}>
+                    <Bookmark size={15} /> Test bookmarks
+                  </button>
+                )}
+              </div>
             </div>
+            <input
+              ref={quizUpload}
+              hidden
+              type="file"
+              accept=".json,.md,.markdown,.html,.htm,.txt,application/json,text/plain,text/markdown,text/html"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = '';
+                if (!file) return;
+                setImportingQuiz(true);
+                void act(async () => {
+                  const result = await addImportedQuiz(file, folder.id, commit);
+                  notify(
+                    `${result.name}: ${result.count} question${result.count === 1 ? '' : 's'} imported.`,
+                  );
+                  if (result.warnings.length) notify(result.warnings[0]);
+                }).finally(() => setImportingQuiz(false));
+              }}
+            />
             <>
               <section className="panel quiz-setup">
                 <h2>New test</h2>

@@ -5,6 +5,7 @@ import { runCustomJsonAi } from '../../services/api';
 import { AggregateAgentError } from '../../services/aiOrchestrator';
 import { loadAiVault } from '../../services/aiKeys';
 import type { PageData } from '../parser';
+import { normaliseQuestionOptions } from '../optionSplit';
 import { readingText } from '../readingText';
 import type { openPdf } from '../reader';
 import { readJob, saveJob } from '../../storage/repository';
@@ -241,14 +242,15 @@ Return strict JSON: {"study":[{"title":"...","text":"...","hindi":"","page":1,"b
     }
 
     for (const q of result.questions) {
-      const answerIdx = Math.min(Math.max(0, q.correctIndex), q.options.length - 1);
+      const split = normaliseQuestionOptions(q.options, q.correctIndex);
+      const answerIdx = Math.min(Math.max(0, split.correctIndex), split.options.length - 1);
       questions.push({
         id: `${bankId}-q${questions.length + 1}`,
         number: questions.length + 1,
         stem: q.stem,
         meaningHi: '',
         passage: q.passage,
-        options: q.options.map((text, idx) => ({
+        options: split.options.map((text, idx) => ({
           id: String(idx),
           label: String.fromCharCode(65 + idx),
           text,

@@ -107,7 +107,7 @@ export const attachmentSchema = z.object({
   mime: z.string(),
   size: z.number().nonnegative(),
   pinned: z.boolean().default(false),
-  kind: z.enum(['note', 'practice']),
+  kind: z.enum(['note', 'practice', 'flashcard']),
   createdAt: z.number(),
   hash: z.string().optional(),
   bankId: z.string().optional(),

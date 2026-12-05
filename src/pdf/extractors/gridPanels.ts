@@ -6,6 +6,7 @@ import { AggregateAgentError } from '../../services/aiOrchestrator';
 import { canUseConnectedCloudAi } from '../../services/cloud';
 import type { GeneralOutput } from '../../../shared/general';
 import { linesOf, type PageData } from '../parser';
+import { normaliseQuestionOptions } from '../optionSplit';
 import { readingText } from '../readingText';
 import type { openPdf } from '../reader';
 import { readJob, saveJob } from '../../storage/repository';
@@ -558,10 +559,8 @@ Return strict JSON: {"panels":[{"panelIndex":1,"kind":"study","title":"...","sum
         const number = sourceNumber
           ? Number(sourceNumber[1])
           : (aiItem.questionNumber ?? questions.length + 1);
-        const answerIdx = Math.min(
-          Math.max(0, aiItem.correctIndex ?? 0),
-          aiItem.options.length - 1,
-        );
+        const split = normaliseQuestionOptions(aiItem.options, aiItem.correctIndex ?? 0);
+        const answerIdx = Math.min(Math.max(0, split.correctIndex), split.options.length - 1);
         const solText =
           aiItem.solutionText.trim() || aiItem.explanation.trim() || `Slide ${panel.index} worked steps`;
         questions.push({
@@ -570,7 +569,7 @@ Return strict JSON: {"panels":[{"panelIndex":1,"kind":"study","title":"...","sum
           stem: aiItem.stem.trim(),
           meaningHi: aiItem.hindi.trim(),
           passage: '',
-          options: aiItem.options.map((text, idx) => ({
+          options: split.options.map((text, idx) => ({
             id: String(idx),
             label: String.fromCharCode(65 + idx),
             text: text.trim(),

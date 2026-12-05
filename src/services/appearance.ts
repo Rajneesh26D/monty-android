@@ -4,18 +4,26 @@ import {
   accents,
   surfaces,
   surfaceTokens,
+  defaultThemePresetId,
+  themePreset,
+  themeVarMap,
   type Accent,
   type Surface,
+  type ThemePresetId,
 } from '../tokens';
 
-export { accents, surfaces, type Accent, type Surface };
+export { accents, surfaces, type Accent, type Surface, type ThemePresetId };
 
-export type Appearance = { surface: Surface; accent: Accent };
+export type Appearance = { surface: Surface; accent: Accent; theme: ThemePresetId };
 export type LegacyAppearance = { mode: 'dark' | 'light'; color: string };
 
 const storageKey = 'monty-appearance-v3';
 const legacyStorageKey = 'monty-appearance-v2';
-const defaultAppearance: Appearance = { surface: 'amoled', accent: 'blue' };
+const defaultAppearance: Appearance = {
+  surface: 'amoled',
+  accent: 'blue',
+  theme: defaultThemePresetId,
+};
 
 let current: Appearance = defaultAppearance;
 const listeners = new Set<() => void>();
@@ -39,13 +47,17 @@ export function normalizeAppearance(
   value: Partial<Appearance & LegacyAppearance> | null | undefined,
 ): Appearance {
   if (!value || typeof value !== 'object') return defaultAppearance;
+  const theme: ThemePresetId =
+    typeof value.theme === 'string' && themePreset(value.theme)
+      ? (value.theme as ThemePresetId)
+      : defaultThemePresetId;
   if (
     value.surface &&
     surfaces.includes(value.surface) &&
     value.accent &&
     accents.includes(value.accent)
   ) {
-    return { surface: value.surface, accent: value.accent };
+    return { surface: value.surface, accent: value.accent, theme };
   }
   const surface: Surface =
     value.surface && surfaces.includes(value.surface)
@@ -61,7 +73,7 @@ export function normalizeAppearance(
     (value.accent && accents.includes(value.accent) ? value.accent : undefined) ??
     (value.color ? legacyAccentMap[value.color] : undefined) ??
     'blue';
-  return { surface, accent };
+  return { surface, accent, theme };
 }
 
 function read(): Appearance {
@@ -77,17 +89,34 @@ function read(): Appearance {
 }
 
 export function applySystemAppearance() {
+  const activePreset =
+    current.theme !== defaultThemePresetId ? themePreset(current.theme) : undefined;
   const surfaceMeta = surfaceTokens[current.surface];
-  setSystemAppearance(surfaceMeta.bg, current.surface === 'light');
+  setSystemAppearance(
+    activePreset ? activePreset.tokens.bg : surfaceMeta.bg,
+    activePreset ? activePreset.mode === 'light' : current.surface === 'light',
+  );
 }
 
 function apply() {
   const surfaceMeta = surfaceTokens[current.surface];
-  document.documentElement.dataset.surface = current.surface;
-  document.documentElement.dataset.accent = current.accent;
-  document.documentElement.dataset.mode = surfaceMeta.mode;
-  document.documentElement.dataset.theme = current.accent;
-  document.documentElement.style.colorScheme = surfaceMeta.mode;
+  const preset = themePreset(current.theme);
+  const activePreset = current.theme !== defaultThemePresetId ? preset : undefined;
+  const root = document.documentElement;
+  root.dataset.surface = current.surface;
+  root.dataset.accent = current.accent;
+  root.dataset.mode = activePreset ? activePreset.mode : surfaceMeta.mode;
+  root.dataset.theme = current.accent;
+  root.dataset.themePreset = current.theme;
+  root.style.colorScheme = activePreset ? activePreset.mode : surfaceMeta.mode;
+  if (root.style && typeof root.style.setProperty === 'function') {
+    for (const cssVar of Object.values(themeVarMap))
+      if (typeof root.style.removeProperty === 'function') root.style.removeProperty(cssVar);
+    if (activePreset) {
+      for (const [key, cssVar] of Object.entries(themeVarMap))
+        root.style.setProperty(cssVar, activePreset.tokens[key as keyof typeof themeVarMap]);
+    }
+  }
   applySystemAppearance();
 }
 
@@ -108,8 +137,9 @@ export function setAppearance(value: Appearance | LegacyAppearance | Partial<App
       ? {
           surface: value.surface ?? current.surface,
           accent: value.accent ?? current.accent,
+          theme: 'theme' in value && value.theme ? value.theme : defaultThemePresetId,
         }
-      : value;
+      : { ...value, theme: 'theme' in value && value.theme ? value.theme : current.theme };
   current = normalizeAppearance(merged);
   try {
     localStorage.setItem(storageKey, JSON.stringify(current));
@@ -126,6 +156,20 @@ export function setSurface(surface: Surface) {
 
 export function setAccent(accent: Accent) {
   setAppearance({ surface: current.surface, accent });
+}
+
+/** Applies a named palette and syncs the legacy surface/accent axes for older CSS. */
+export function setTheme(theme: ThemePresetId) {
+  const preset = themePreset(theme);
+  if (!preset) return;
+  current = { surface: preset.surface, accent: preset.accent, theme };
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(current));
+  } catch {
+    /* Still apply for this session. */
+  }
+  apply();
+  listeners.forEach((listener) => listener());
 }
 
 const subscribe = (listener: () => void) => {

@@ -1,5 +1,6 @@
 import { NotebookPen } from 'lucide-react';
 import { CloudStatus } from './CloudStatus';
+import { AgentModelChip } from './AgentModelChip';
 import { NavigationToggle } from './WorkspaceNavigation';
 export function AppHeader({ title = 'Study library' }: { title?: string }) {
   return (
@@ -13,6 +14,7 @@ export function AppHeader({ title = 'Study library' }: { title?: string }) {
         <strong className="header-location" title={title}>
           {title}
         </strong>
+        <AgentModelChip />
         <CloudStatus />
       </div>
     </header>
