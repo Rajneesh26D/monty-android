@@ -71,33 +71,37 @@ export function NotesPanel({
           </button>
         </div>
       </div>
-      <input
-        ref={input}
-        hidden
-        type="file"
-        multiple
-        onChange={(e) => {
-          const files = Array.from(e.target.files ?? []);
-          e.target.value = '';
-          setBusy(true);
-          void act(async () => {
-            for (const file of files) await addNote(file, folderId, commit);
-          }).finally(() => setBusy(false));
-        }}
-      />
-      <input
-        ref={flashInput}
-        hidden
-        type="file"
-        accept="image/*"
-        multiple
-        onChange={(e) => {
-          const files = Array.from(e.target.files ?? []);
-          e.target.value = '';
-          setBusy(true);
-          void act(() => addFlashcards(files, folderId, commit)).finally(() => setBusy(false));
-        }}
-      />
+      {view === 'files' && (
+        <input
+          ref={input}
+          hidden
+          type="file"
+          multiple
+          onChange={(e) => {
+            const files = Array.from(e.target.files ?? []);
+            e.target.value = '';
+            setBusy(true);
+            void act(async () => {
+              for (const file of files) await addNote(file, folderId, commit);
+            }).finally(() => setBusy(false));
+          }}
+        />
+      )}
+      {view === 'flashcards' && (
+        <input
+          ref={flashInput}
+          hidden
+          type="file"
+          accept="image/*"
+          multiple
+          onChange={(e) => {
+            const files = Array.from(e.target.files ?? []);
+            e.target.value = '';
+            setBusy(true);
+            void act(() => addFlashcards(files, folderId, commit)).finally(() => setBusy(false));
+          }}
+        />
+      )}
       {busy && (
         <p role="status">Saving {view === 'files' ? 'notes' : 'flashcards'}…</p>
       )}
