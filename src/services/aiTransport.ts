@@ -20,6 +20,7 @@ export class ProviderCallError extends Error {
     public status: number | undefined,
     message: string,
     public kind: 'auth' | 'rate' | 'timeout' | 'output' | 'network' | 'provider' | 'not_found',
+    public rawText?: string,
   ) {
     super(message);
   }
@@ -491,6 +492,7 @@ export async function invokeProviderOnce(options: {
       res.status,
       e instanceof Error ? e.message : 'Model returned invalid JSON.',
       'output',
+      rawText,
     );
   }
 }

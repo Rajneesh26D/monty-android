@@ -29,7 +29,8 @@ export interface GridGeometry {
 const safeStr = (max: number) =>
   z
     .union([z.string(), z.number(), z.null(), z.undefined()])
-    .transform((v) => (v == null ? '' : String(v).slice(0, max)));
+    .transform((v) => (v == null ? '' : String(v).slice(0, max)))
+    .default('');
 
 const optionalPositiveInt = z
   .union([z.number(), z.string(), z.null(), z.undefined()])
@@ -37,7 +38,8 @@ const optionalPositiveInt = z
     if (v == null || v === '') return undefined;
     const n = Number(v);
     return Number.isFinite(n) && n > 0 ? Math.floor(n) : undefined;
-  });
+  })
+  .optional();
 
 const optionalNonNegativeInt = z
   .union([z.number(), z.string(), z.null(), z.undefined()])
@@ -45,7 +47,8 @@ const optionalNonNegativeInt = z
     if (v == null || v === '') return undefined;
     const n = Number(v);
     return Number.isFinite(n) && n >= 0 ? Math.floor(n) : undefined;
-  });
+  })
+  .optional();
 
 const panelAiResponseSchema = z.object({
   panels: z
@@ -523,7 +526,8 @@ Return strict JSON: {"panels":[{"panelIndex":1,"kind":"study","title":"...","sum
             `Slides ${batch[0].index}–${batch.at(-1)!.index}: connect this phone or add an AI key to extract slides.`,
           );
         } else if (localError) {
-          if (localError instanceof AggregateAgentError) aiExhausted = true;
+          // A single malformed completion should not disable AI for the rest of the PDF.
+          // Keep trying later batches; only the failed batch uses the offline box fallback.
           warnings.push(
             `Slides ${batch[0].index}–${batch.at(-1)!.index}: used offline box fallback (${localError instanceof Error ? localError.message : 'AI unavailable'}).`,
           );
@@ -539,9 +543,21 @@ Return strict JSON: {"panels":[{"panelIndex":1,"kind":"study","title":"...","sum
         if (fallback.mcq) questions.push(fallback.mcq);
         continue;
       }
-      if (aiItem.kind === 'skip') continue;
+      if (aiItem.kind === 'skip') {
+        // Models occasionally skip a panel that still has readable text. Keep that
+        // content instead of silently dropping a slide from the deck.
+        if (panel.text.trim()) {
+          const fallback = localFallbackPanelItem(panel, bankId);
+          if (fallback.study) study.push(fallback.study);
+          if (fallback.mcq) questions.push(fallback.mcq);
+        }
+        continue;
+      }
       if (aiItem.kind === 'mcq' && aiItem.options.length >= 2 && aiItem.stem.trim()) {
-        const number = aiItem.questionNumber ?? questions.length + 1;
+        const sourceNumber = panel.text.match(/(?:^|\n)\s*Q\.?\s*(\d{1,4})\b/i);
+        const number = sourceNumber
+          ? Number(sourceNumber[1])
+          : (aiItem.questionNumber ?? questions.length + 1);
         const answerIdx = Math.min(
           Math.max(0, aiItem.correctIndex ?? 0),
           aiItem.options.length - 1,

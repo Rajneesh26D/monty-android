@@ -114,7 +114,6 @@ describe('Multi-panel 2x2 grid slicer & extractor', () => {
                         kind: 'study',
                         title: 'Compound interest basics',
                         summary: 'Principal * (1 + r/100)^t',
-                        hindi: null,
                         questionNumber: 0,
                         stem: '',
                         options: [],
@@ -128,8 +127,6 @@ describe('Multi-panel 2x2 grid slicer & extractor', () => {
                         kind: 'mcq',
                         title: 'Q25',
                         summary: '',
-                        hindi: '',
-                        questionNumber: 25,
                         stem: 'Find CI on Rs 8192',
                         options: ['1735', '1634', '1640', '1740'],
                         correctIndex: 1,
@@ -249,5 +246,160 @@ describe('Multi-panel 2x2 grid slicer & extractor', () => {
     expect(bank.questions).toHaveLength(1);
     expect(bank.questions[0].number).toBe(25);
     expect(bank.questions[0].answerId).toBe('1');
+  });
+
+  it('keeps using AI for later panels when one batch returns malformed JSON', async () => {
+    let calls = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        calls += 1;
+        if (calls === 1)
+          return new Response(
+            JSON.stringify({
+              choices: [{ message: { content: '{"panels": [{"panelIndex": 1,' } }],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    panels: [5, 6, 7, 8].map((panelIndex) => ({
+                      panelIndex,
+                      kind: 'study',
+                      title: `Later panel ${panelIndex}`,
+                      summary: `Recovered panel ${panelIndex}`,
+                      hindi: '',
+                      questionNumber: null,
+                      stem: '',
+                      options: [],
+                      correctIndex: null,
+                      explanation: '',
+                      solutionText: '',
+                      solutionSide: 'left',
+                    })),
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }),
+    );
+    await saveAiVault({
+      agents: [
+        {
+          id: 'or-recover',
+          providerId: 'openrouter',
+          label: 'OpenRouter',
+          apiKey: 'sk-or-test',
+          model: 'nvidia/nemotron-3.5-super-vl:free',
+          enabled: true,
+          retired: false,
+          priority: 10,
+        },
+      ],
+      prefs: { timeoutSeconds: 30, retryOnce: false, retiredCloudProviders: [] },
+    });
+
+    const pages = [make2x2SlidePage(1), make2x2SlidePage(2)];
+    const fakePdf = {
+      count: 2,
+      image: async () => 'data:image/jpeg;base64,AAAA',
+    } as any;
+    const bank = await runGridPanelsExtractor({
+      pages,
+      cols: 2,
+      rows: 2,
+      area: 'maths',
+      bankId: 'bank-ai-recover',
+      jobId: 'job-ai-recover',
+      pdf: fakePdf,
+      progress: () => {},
+      captureVisualCrops: true,
+    });
+    resetAiVaultCacheForTests();
+
+    expect(calls).toBe(2);
+    expect(bank.warnings).toHaveLength(1);
+    expect(bank.warnings[0]).toContain('Slides 1–4');
+    expect(bank.study.map((s) => s.title)).toEqual(
+      expect.arrayContaining(['Later panel 5', 'Later panel 6', 'Later panel 7', 'Later panel 8']),
+    );
+  });
+
+  it('keeps readable panels when the model marks them as skip', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    panels: [1, 2, 3, 4].map((panelIndex) => ({
+                      panelIndex,
+                      kind: 'skip',
+                      title: '',
+                      summary: '',
+                      hindi: '',
+                      questionNumber: null,
+                      stem: '',
+                      options: [],
+                      correctIndex: null,
+                      explanation: '',
+                      solutionText: '',
+                      solutionSide: 'left',
+                    })),
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      ),
+    );
+    await saveAiVault({
+      agents: [
+        {
+          id: 'or-skip',
+          providerId: 'openrouter',
+          label: 'OpenRouter',
+          apiKey: 'sk-or-test',
+          model: 'nvidia/nemotron-3.5-super-vl:free',
+          enabled: true,
+          retired: false,
+          priority: 10,
+        },
+      ],
+      prefs: { timeoutSeconds: 30, retryOnce: false, retiredCloudProviders: [] },
+    });
+
+    const pages = [make2x2SlidePage(1)];
+    const fakePdf = {
+      count: 1,
+      image: async () => 'data:image/jpeg;base64,AAAA',
+    } as any;
+    const bank = await runGridPanelsExtractor({
+      pages,
+      cols: 2,
+      rows: 2,
+      area: 'maths',
+      bankId: 'bank-ai-skip',
+      jobId: 'job-ai-skip',
+      pdf: fakePdf,
+      progress: () => {},
+      captureVisualCrops: true,
+    });
+    resetAiVaultCacheForTests();
+
+    expect(bank.warnings).toEqual([]);
+    expect(bank.study.length + bank.questions.length).toBe(4);
   });
 });
