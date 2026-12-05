@@ -33,7 +33,9 @@ export class QuestionParser {
       ).length;
       const left = source.filter((i) => i.x < middle),
         right = source.filter((i) => i.x >= middle);
-      const heads = source.filter((i) => /^\d+[.)]$/.test(i.text.trim()));
+      const heads = source.filter((i) =>
+        /^(?:Q\s*[.:]?\s*\d{1,4}[.)]?|\d{1,4}[.)])$/i.test(i.text.trim()),
+      );
       const paired =
         heads.some((i) => i.x < page.width * 0.25) && heads.some((i) => i.x > page.width * 0.48);
       return (paired || crossing < 3) && left.length > 5 && right.length > 5
@@ -49,13 +51,20 @@ export class QuestionParser {
           continue;
         }
         if (/^(?:class\s*:)/i.test(line)) continue;
-        const inlineKey = line.match(/^(\d+)[.)]\s*Ans(?:wer)?\s*[:.−–-]*\s*([A-Ha-h1-8])\b/i);
+        const inlineKey = line.match(
+          /^(\d+)[.)]\s*Ans(?:wer)?\s*[:.−–-]*\s*\(?([A-Ha-h1-8])\b\)?\s*(.*)$/i,
+        );
         if (inlineKey) {
-          this.key(Number(inlineKey[1]), inlineKey[2]);
+          const number = Number(inlineKey[1]);
+          this.key(number, inlineKey[2]);
+          const note = normal(inlineKey[3] || '');
+          if (note) this.explanations.set(number, [note]);
           continue;
         }
         const last = this.rows.at(-1);
-        const head = line.match(/^(?:Q(?:uestion)?\s*[.:]?\s*)?(\d{1,4})[.)]\s*(.*)$/i);
+        const head =
+          line.match(/^Q(?:uestion)?\s*[.:]?\s*(\d{1,4})\s*[.)]?\s*(.*)$/i) ||
+          line.match(/^(\d{1,4})[.)]\s*(.*)$/);
         // Numeric choice lists must remain options even when a choice number is
         // also the next question number. Sequential labels provide that evidence.
         const already = last ? this.choices(last).length : 0;
@@ -72,8 +81,7 @@ export class QuestionParser {
           index(choice[1] || choice[2]) === already &&
           already < 8 &&
           (!head || delimiter(line) === delimiter(firstChoice || ''));
-        const sectionRestart =
-          !!last && Number(head?.[1]) === 1 && this.choices(last).length >= 2;
+        const sectionRestart = !!last && Number(head?.[1]) === 1 && this.choices(last).length >= 2;
         if (head && !numericChoice && (!last || Number(head[1]) > last.number || sectionRestart)) {
           this.awaitingQuestion = false;
           this.rows.push({
@@ -94,10 +102,14 @@ export class QuestionParser {
       this.answerPage = true;
       for (const column of columns(items.filter((i) => i.y >= keyY)))
         for (const line of linesOf(column)) {
-          const answer = line.match(/^(\d+)[.)]\s*Ans(?:wer)?\s*[:.−–-]*\s*([A-Ha-h1-8])\b/i);
+          const answer = line.match(
+            /^(\d+)[.)]\s*Ans(?:wer)?\s*[:.−–-]*\s*\(?([A-Ha-h1-8])\b\)?\s*(.*)$/i,
+          );
           if (answer) {
             this.activeKey = Number(answer[1]);
             this.key(this.activeKey, answer[2]);
+            const note = normal(answer[3] || '');
+            if (note) this.explanations.set(this.activeKey, [note]);
           } else {
             const gridMatches = [
               ...line.matchAll(/\b(\d{1,4})\s*[.):\-–]\s*\(?([A-Ha-h1-8])\)?(?=\s|$|[,;])/g),
@@ -140,7 +152,7 @@ export class QuestionParser {
     return this.rows.some(
       (row) =>
         this.choices(row).length >= 2 ||
-        [...row.lines.join(' ').matchAll(/[\p{L}]+\([a-h]\)/gu)].length >= 2,
+        [...row.lines.join(' ').matchAll(/[\p{L}][\p{L}'’-]*\s*\([a-h]\)/gu)].length >= 2,
     );
   }
   recoveryFragments() {
@@ -177,10 +189,12 @@ export class QuestionParser {
         else if (choices.length) choices.at(-1)!.text += ' ' + line;
         else body.push(line);
       }
-      if (choices.length) {
+      const original = normal(row.lines.join(' '));
+      if (choices.length >= 2) {
         stem = normal(body.join(' '));
       } else {
-        const original = normal(row.lines.join(' '));
+        // A line may start with one option label while the rest are inline.
+        choices.length = 0;
         const matches = [...original.matchAll(/([\p{L}][\p{L}'’-]*)\s*\(([a-h])\)/gu)];
         const valid =
           matches.length >= 2 &&
@@ -200,7 +214,37 @@ export class QuestionParser {
             '_____ ' +
             original.slice(matches.at(-1)!.index! + matches.at(-1)![0].length).trim();
           stem = stem.replace(/\s+([.,;!?])/g, '$1');
-        } else stem = original;
+        } else {
+          // Error-spotting questions label each clause: "... (a)/ ... (b)/ ... (c)/ ... (d)".
+          // The clause before each label is that option's text.
+          const parts = original.split(/\s*\(([a-h])\)\s*/i);
+          const labels = parts.filter((_, i) => i % 2 === 1);
+          const clauses = parts
+            .filter((_, i) => i % 2 === 0)
+            .slice(0, labels.length)
+            .map((part, i) =>
+              (i === 0
+                ? part.replace(/^\d{1,4}[.)]\s*/, '')
+                : part.replace(/^\s*\/\s*/, '')
+              ).trim(),
+            );
+          const sequential = labels.length >= 2 && labels.every((l, i) => index(l) === i);
+          const clauseLike = clauses.slice(1).some((part) => part.split(/\s+/).length >= 2);
+          if (sequential && clauseLike && clauses.every(Boolean)) {
+            for (let i = 0; i < labels.length; i++)
+              choices.push({
+                id: labels[i].toUpperCase(),
+                label: labels[i].toUpperCase(),
+                text: clauses[i],
+              });
+            stem = original
+              .replace(/\s*\([a-h]\)\s*/gi, ' ')
+              .replace(/\s*\/\s*/g, ' ')
+              .replace(/^\d{1,4}[.)]\s*/, '')
+              .replace(/\s+/g, ' ')
+              .trim();
+          } else stem = original;
+        }
       }
       const answer = this.keys.get(row.number);
       if (
