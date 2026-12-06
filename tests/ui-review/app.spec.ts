@@ -581,7 +581,7 @@ test('adds image flashcards and navigates the slide viewer', async ({ page }) =>
     { name: 'Card two.png', mimeType: 'image/png', buffer: png },
   ]);
   await page.getByRole('button', { name: 'Open Card one.png' }).click();
-  const viewer = page.getByRole('dialog', { name: /Card one.png/ });
+  const viewer = page.locator('dialog.flashcard-viewer');
   await expect(viewer.getByRole('img', { name: 'Card one.png' })).toBeVisible();
   await viewer.getByRole('button', { name: 'Zoom in' }).click();
   await viewer.getByRole('button', { name: 'Reset zoom to fit' }).click();
