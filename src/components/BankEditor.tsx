@@ -33,6 +33,7 @@ export function BankEditor({
         pages: [1],
         origin: 'pdf',
         answerOrigin: 'pdf',
+        answerVerified: true,
         evidence: 'Manually checked against the source PDF',
         explanation: '',
       },

@@ -1,10 +1,14 @@
 import { useEffect, useState } from 'react';
 import { AlertTriangle, Bot, CheckCircle2, RefreshCw } from 'lucide-react';
-import { subscribeAgentStatus, type AgentStatusEvent } from '../services/aiOrchestrator';
+import {
+  getLatestAgentStatus,
+  subscribeAgentStatus,
+  type AgentStatusEvent,
+} from '../services/aiOrchestrator';
 
 /** Displays which AI agent is currently active, retrying, or switched during extraction. */
 export function AgentStatusBar() {
-  const [status, setStatus] = useState<AgentStatusEvent | null>(null);
+  const [status, setStatus] = useState<AgentStatusEvent | null>(() => getLatestAgentStatus());
 
   useEffect(() => subscribeAgentStatus(setStatus), []);
 
@@ -28,6 +32,11 @@ export function AgentStatusBar() {
         )}
         <span>{status.message}</span>
       </div>
+      {status.chain && status.chain.length > 0 && (
+        <div className="agent-status-chain">
+          Fallback chain: {status.chain.join(' → ')}
+        </div>
+      )}
       {status.history.length > 0 && (
         <details className="agent-status-trace">
           <summary>Agent fallback log ({status.history.length})</summary>

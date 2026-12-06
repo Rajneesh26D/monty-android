@@ -1,5 +1,5 @@
 {
-  "versionCode": 20502,
-  "versionName": "2.5.2",
-  "notes": "Quiz import directly in the Quiz tab (JSON, Markdown, HTML and text, with automatic question and answer detection), a persistent image flashcard collection inside Notes with a zoomable slide viewer, twelve named themes (Default, Dynamic, Catppuccin, Aurora, Cotton Candy, Doom, Green Apple, Gruvbox, Sunset, Ocean, Forest, Rose), a visible AI agent and model indicator, cleaner card layouts without overflow, smarter answer-option splitting during PDF extraction, and a launch update prompt plus a rewritten Android installer flow."
+  "versionCode": 20503,
+  "versionName": "2.5.3",
+  "notes": "Compact header AI model chip with persisted last-used model and no clipped popover, detailed fallback chain inside the import progress box, phone-width and 135% font layout hardening, option-splitting repair for both new imports and saved banks, honest unverified PDF answer review with original slide crops, and imported quiz source/explanation fixes."
 }

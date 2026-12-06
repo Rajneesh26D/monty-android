@@ -416,6 +416,7 @@ export async function workedQuestions(
       pages: pageNumbers,
       origin: 'pdf',
       answerOrigin: 'pdf',
+      answerVerified: true,
       evidence: explicit
         ? 'Answer stated in the original PDF'
         : 'Correct choice highlighted in the original PDF',

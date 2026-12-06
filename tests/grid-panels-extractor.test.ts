@@ -94,7 +94,83 @@ describe('Multi-panel 2x2 grid slicer & extractor', () => {
     expect(bank.study[0].visualRegion?.bounds[2]).toBeLessThan(0.55);
     expect(bank.questions).toHaveLength(1);
     expect(bank.questions[0].number).toBe(25);
+    expect(bank.questions[0].options.map((o) => o.text)).toEqual(['1735', '1634', '1640', '1740']);
+    expect(bank.questions[0].answerVerified).toBe(false);
+    expect(bank.questions[0].explanation).toBe('');
+    expect(bank.questions[0].sourceSolution).toBeUndefined();
     expect(bank.questions[0].questionRegion).toBeDefined();
+    expect(bank.questions[0].solutionRegion).toBeDefined();
+  });
+
+  it('marks AI panel MCQs with null correctIndex as unverified without fabricating answers', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    panels: [
+                      {
+                        panelIndex: 2,
+                        kind: 'mcq',
+                        title: 'Q25',
+                        summary: '',
+                        stem: 'Find CI on Rs 8192',
+                        options: ['a) 1735 b) 1634', 'c) 1640 d) 1740'],
+                        correctIndex: null,
+                        explanation: '',
+                        solutionText: '',
+                        solutionSide: 'left',
+                      },
+                    ],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      ),
+    );
+    await saveAiVault({
+      agents: [
+        {
+          id: 'or-unverified',
+          providerId: 'openrouter',
+          label: 'OpenRouter',
+          apiKey: 'sk-or-test',
+          model: 'nvidia/nemotron-3.5-super-vl:free',
+          enabled: true,
+          retired: false,
+          priority: 10,
+        },
+      ],
+      prefs: { timeoutSeconds: 30, retryOnce: false, retiredCloudProviders: [] },
+    });
+
+    const pages = [make2x2SlidePage(1)];
+    const fakePdf = {
+      count: 1,
+      image: async () => 'data:image/jpeg;base64,AAAA',
+    } as any;
+    const bank = await runGridPanelsExtractor({
+      pages,
+      cols: 2,
+      rows: 2,
+      area: 'maths',
+      bankId: 'bank-ai-unverified',
+      jobId: 'job-ai-unverified',
+      pdf: fakePdf,
+      progress: () => {},
+      captureVisualCrops: true,
+    });
+    expect(bank.questions).toHaveLength(1);
+    expect(bank.questions[0].options.map((o) => o.text)).toEqual(['1735', '1634', '1640', '1740']);
+    expect(bank.questions[0].answerVerified).toBe(false);
+    expect(bank.questions[0].sourceSolution).toBeUndefined();
     expect(bank.questions[0].solutionRegion).toBeDefined();
   });
 

@@ -68,6 +68,7 @@ export const mcqSchema = z
     pages: z.array(z.number().int().positive()).default([]),
     origin: z.enum(['pdf', 'ai', 'import']),
     answerOrigin: z.enum(['pdf', 'ai', 'import']).default('pdf'),
+    answerVerified: z.boolean().default(true),
     evidence: z.string().default(''),
     explanation: z.string().default(''),
     sourceSolution: sourceSolutionSchema.optional(),

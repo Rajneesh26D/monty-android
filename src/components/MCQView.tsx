@@ -28,10 +28,19 @@ export function MCQView({
   sourceAttachmentId?: string;
 }) {
   const [sourceText, setSourceText] = useState(
-    () => localStorage.getItem('monty-maths-source') === 'true',
+    () => typeof localStorage !== 'undefined' && localStorage.getItem('monty-maths-source') === 'true',
   );
   const display = (text: string) =>
     maths && !sourceText ? flowMathText(englishMathText(text)) : text;
+  const verified = question.answerVerified !== false;
+  const imported = question.origin === 'import' || question.answerOrigin === 'import';
+  const slideCropRegion =
+    question.solutionRegion ??
+    question.questionRegion ?? {
+      page: question.page,
+      bounds: [0.02, 0.02, 0.98, 0.98] as [number, number, number, number],
+    };
+
   return (
     <>
       <div className={'quiz-head ' + (maths ? 'maths-content' : '')}>
@@ -41,7 +50,7 @@ export function MCQView({
               className={!sourceText ? 'selected' : ''}
               onClick={() => {
                 setSourceText(false);
-                localStorage.setItem('monty-maths-source', 'false');
+                localStorage?.setItem('monty-maths-source', 'false');
               }}
             >
               English
@@ -50,7 +59,7 @@ export function MCQView({
               className={sourceText ? 'selected' : ''}
               onClick={() => {
                 setSourceText(true);
-                localStorage.setItem('monty-maths-source', 'true');
+                localStorage?.setItem('monty-maths-source', 'true');
               }}
             >
               Source text
@@ -117,7 +126,7 @@ export function MCQView({
               className={
                 'mcq-option ' +
                 (selected === option.id ? 'chosen ' : '') +
-                (reveal
+                (reveal && verified
                   ? option.id === question.answerId
                     ? 'correct '
                     : selected === option.id
@@ -133,8 +142,10 @@ export function MCQView({
               <span className="option-letter">{option.label}</span>
               <span className="mcq-option-body">
                 <RichText text={display(option.text)} />
-                {reveal && option.id === question.answerId && <small>Correct answer</small>}
-                {reveal && selected === option.id && option.id !== question.answerId && (
+                {reveal && verified && option.id === question.answerId && (
+                  <small>Correct answer</small>
+                )}
+                {reveal && verified && selected === option.id && option.id !== question.answerId && (
                   <small>Your answer</small>
                 )}
               </span>
@@ -148,32 +159,55 @@ export function MCQView({
       {reveal && (
         <div className="answer-note">
           <strong>
-            {selected
-              ? selected === question.answerId
-                ? 'Correct'
-                : 'Incorrect'
-              : 'Answer review'}
+            {!verified
+              ? 'Answer review'
+              : selected
+                ? selected === question.answerId
+                  ? 'Correct'
+                  : 'Incorrect'
+                : 'Answer review'}
           </strong>
           {question.meaningHi && <p lang="hi">{question.meaningHi}</p>}
-          {question.sourceSolution ? (
+          {!verified ? (
+            <>
+              <p>The answer isn&apos;t marked in this PDF.</p>
+              {question.origin === 'pdf' && (
+                <div className="worked-solution">
+                  <strong>Original solution from the PDF</strong>
+                  <PdfCropImage
+                    region={slideCropRegion}
+                    attachmentId={sourceAttachmentId}
+                    itemKeyPrefix={question.id}
+                    alt={`Original slide for question ${question.number}`}
+                    caption={`PDF page ${slideCropRegion.page}`}
+                  />
+                </div>
+              )}
+            </>
+          ) : question.sourceSolution ? (
             <WorkedSolution
               key={question.id}
               question={question}
               attachmentId={sourceAttachmentId}
             />
-          ) : (
-            question.explanation && (
-              <p>
-                <RichText text={question.explanation} />
-              </p>
-            )
-          )}
-          {!question.sourceSolution && (
+          ) : question.explanation ? (
+            <p>
+              <RichText text={question.explanation} />
+            </p>
+          ) : imported && question.evidence ? (
+            <p className="muted">
+              <RichText text={question.evidence} />
+            </p>
+          ) : null}
+          {(!question.sourceSolution || !verified || imported || question.answerOrigin === 'ai') && (
             <small>
-              {question.answerOrigin === 'ai'
-                ? 'AI-generated answer, grounded in the source'
-                : 'Answer supplied by the PDF'}{' '}
-              · Page {question.page}
+              {!verified
+                ? `Original slide · Page ${question.page}`
+                : imported
+                  ? `Answer from the imported quiz · Question ${question.number}`
+                  : question.answerOrigin === 'ai'
+                    ? `AI-solved from the source · Page ${question.page}`
+                    : `Answer key in the PDF · Page ${question.page}`}
             </small>
           )}
         </div>

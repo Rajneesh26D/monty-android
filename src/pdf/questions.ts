@@ -286,6 +286,7 @@ export class QuestionParser {
         pages: row.pages,
         origin: 'pdf',
         answerOrigin: 'pdf',
+        answerVerified: true,
         evidence: 'Answer and choices from the original PDF',
         explanation: normal((this.explanations.get(row.number) || []).join(' ')).replace(
           /^Explanation\s*[-:]\s*/i,

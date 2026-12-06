@@ -25,38 +25,114 @@
 .test-actions,
 .page-heading-actions {
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
 }
 .document-actions > button {
   flex: 1 1 150px;
   min-width: 0;
+  max-width: 100%;
+  white-space: normal;
 }
 .document-card,
 .test-card,
 .attachment-card,
 .pdf-card,
 .quiz-setup,
-.panel {
+.panel,
+.import-progress,
+.agent-status-bar,
+.answer-note,
+.worked-solution,
+.notice {
   min-width: 0;
+  max-width: 100%;
 }
 .question-stem,
 .passage,
 .mcq-options,
+.mcq-option,
+.mcq-option-body,
 .flashcard-card figcaption,
 .notes-list,
-.bank-question {
+.bank-question,
+.document-note,
+.import-progress strong,
+.agent-status-head,
+.agent-status-head span,
+.agent-status-chain,
+.agent-status-trace,
+.agent-status-trace li,
+.answer-note,
+.worked-solution,
+.notice {
   overflow-wrap: anywhere;
   word-break: break-word;
+}
+.mcq-option,
+.mcq-option-body,
+.agent-status-head span,
+.import-progress strong {
+  min-width: 0;
+}
+.import-progress .card-heading {
+  gap: 8px;
+  align-items: center;
+}
+.pdf-crop-frame,
+.pdf-crop-figure,
+.worked-solution figure {
+  min-width: 0;
+  max-width: 100%;
+}
+.pdf-crop-trigger {
+  max-width: 100%;
+}
+.pdf-crop-figure img,
+.worked-solution figure img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+.practice-sheet-toolbar {
+  min-width: 0;
+  max-width: 100%;
+}
+.practice-sheet-toolbar > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.segmented,
+.question-nav {
+  max-width: 100%;
+  min-width: 0;
+}
+.question-nav {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.question-nav > button {
+  min-width: 0;
+  flex: 1 1 120px;
 }
 .page-heading {
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
+  min-width: 0;
 }
 .page-heading-actions {
   display: flex;
   align-items: center;
   gap: 8px;
   margin-left: auto;
+}
+.page-heading-actions > button {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
 }
 
 /* --------------------------------------------------------------------------
@@ -324,29 +400,43 @@
 }
 
 /* --------------------------------------------------------------------------
-   Persistent AI agent / model chip and attempt log
+   Persistent AI agent / model chip (header) & AgentStatusBar (import box)
    -------------------------------------------------------------------------- */
-.agent-model {
-  position: relative;
+.app-shell.monty-shell > .app-header,
+.native-shell .app-header,
+.web-shell .app-header {
+  height: auto;
+  min-height: calc(56px + var(--sat, env(safe-area-inset-top)));
+  padding-top: calc(6px + var(--sat, env(safe-area-inset-top)));
+  padding-bottom: 6px;
+}
+.app-header .header-context {
   min-width: 0;
+  max-width: 100%;
+}
+.agent-model {
+  min-width: 0;
+  max-width: 100%;
 }
 .agent-model-chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  max-width: 250px;
-  min-height: 30px;
-  padding: 4px 9px;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 24px;
+  padding: 2px 8px;
   font-size: 11px;
+  line-height: 1.3;
   color: var(--text-muted);
   background: var(--surface-2);
   border: 1px solid var(--line);
   border-radius: 999px;
-  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
 }
-.agent-model-chip:hover {
-  color: var(--text);
-  border-color: var(--accent);
+.agent-model-chip > svg {
+  flex-shrink: 0;
 }
 .agent-model-chip.is-running {
   color: var(--accent);
@@ -358,95 +448,48 @@
 }
 .agent-model-agent {
   font-weight: 700;
-  white-space: nowrap;
-}
-.agent-model-name {
-  max-width: 120px;
+  min-width: 0;
+  max-width: 14ch;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 10px;
+}
+.agent-model-sep {
+  flex-shrink: 0;
+  opacity: 0.65;
+}
+.agent-model-name {
+  min-width: 0;
+  max-width: 15ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10.5px;
   color: var(--text-muted);
 }
 .agent-model-chip.is-running .agent-model-name {
   color: var(--accent);
 }
-.agent-model-popover {
-  position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
-  z-index: 60;
-  width: min(320px, calc(100vw - 32px));
-  padding: 12px;
-  color: var(--text);
-  background: var(--surface-1);
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  box-shadow: 0 14px 40px var(--shadow-color, rgba(0, 0, 0, 0.4));
-}
-.agent-model-popover-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.agent-model-popover p {
-  margin: 8px 0 4px;
-  font-size: 12px;
-  line-height: 1.45;
-}
-.agent-model-popover small {
-  color: var(--text-muted);
-  font-size: 11px;
-}
-.agent-model-popover ul {
-  display: grid;
-  gap: 6px;
-  margin: 10px 0 0;
-  padding: 0;
-  list-style: none;
-  max-height: 200px;
-  overflow: auto;
-}
-.agent-model-popover li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 5px;
-  font-size: 11px;
-  padding: 6px 8px;
-  border-radius: 8px;
-  background: var(--surface-2);
-}
-.agent-model-popover li code {
-  font-size: 10px;
-  color: var(--accent);
-}
-.agent-model-popover li em {
-  width: 100%;
-  font-style: normal;
+.agent-status-chain {
+  margin-top: 6px;
+  font-size: 11.5px;
   color: var(--text-muted);
 }
-.agent-attempt {
-  padding: 1px 6px;
-  border-radius: 999px;
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  background: var(--surface-1);
-}
-.agent-attempt.ok {
-  color: var(--success, #9be7bb);
-}
-.agent-attempt.failed {
-  color: var(--danger, #ffb4b5);
-}
-@media (max-width: 620px) {
+@media (max-width: 440px) {
   .agent-model-agent {
-    display: none;
+    max-width: 13ch;
   }
-  .agent-model-chip {
-    max-width: 170px;
+  .agent-model-name {
+    max-width: 14ch;
+  }
+}
+@media (max-width: 399px) {
+  .app-header .header-context .cloud-status {
+    flex: 0 0 auto;
+    padding-inline: 2px;
+  }
+  .app-header .header-context .cloud-status > span {
+    display: none;
   }
 }
 

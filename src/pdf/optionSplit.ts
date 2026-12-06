@@ -1,8 +1,11 @@
+import type { Bank, MCQ } from '../../shared/monty';
+
 /**
  * Repairs option arrays that a PDF extractor or AI model returned merged together.
  *
  * Models (and some PDF text layers) sometimes put several labelled choices inside a
- * single option string, e.g. `"a) 2,120.50 b) 2,520.50"`. Rendering that array directly
+ * single option string, e.g. `"a) 2,120.50 b) 2,520.50"`, or a persisted bank may have
+ * had its leading label stripped (`"2,120.50 b) 2,520.50"`). Rendering that array directly
  * produces one giant option and shifts the answer key. This helper detects sequential
  * option labels inside a string, splits them, and remaps the correct-answer index so the
  * answer continues to point at the same logical choice.
@@ -14,7 +17,7 @@ export interface SplitOptionResult {
   changed: boolean;
 }
 
-type LabelHit = { start: number; end: number; label: string };
+type LabelHit = { start: number; end: number; label: string; dottedNumeric: boolean };
 
 function labelIndex(label: string): number {
   if (/^[1-8]$/.test(label)) return Number(label) - 1;
@@ -34,8 +37,15 @@ function labelHits(text: string): LabelHit[] {
   while ((match = pattern.exec(text))) {
     const label = (match[2] ?? match[3] ?? match[4]).toUpperCase();
     const start = match.index + match[1].length;
-    hits.push({ start, end: match.index + match[0].length, label });
-    pattern.lastIndex = match.index + match[0].length;
+    const end = match.index + match[0].length;
+    const matchedToken = text.slice(start, end);
+    hits.push({
+      start,
+      end,
+      label,
+      dottedNumeric: /^[1-8]\.$/.test(matchedToken),
+    });
+    pattern.lastIndex = end;
   }
   return hits;
 }
@@ -48,26 +58,55 @@ function cleanPart(text: string): string {
 }
 
 /**
- * Splits one string that contains a fully sequential run of labels. Returns null when the
- * string is a normal option. Requiring the first label at the very start and every label in
- * order keeps decimals (`2,120.50`), initials (`A. P. J.`) and prose from being split.
+ * Splits one string that contains a sequential run of labels.
+ * - With no `expectedStartIndex`, requires the first label at the very start (`start <= 2`)
+ *   and at least two sequential labels so decimals (`2,120.50`), initials (`A. P. J.`), and
+ *   prose are never split.
+ * - With `expectedStartIndex`, also handles label-stripped forms like `"2,120.50 b) 2,520.50"`
+ *   when the internal label(s) match `expectedStartIndex + 1, expectedStartIndex + 2, ...`
+ *   and are not bare dotted numbers (`2.`).
  */
-export function splitOneMergedOption(text: string): string[] | null {
+export function splitOneMergedOption(
+  text: string,
+  expectedStartIndex?: number,
+): string[] | null {
   const hits = labelHits(text);
-  if (hits.length < 2) return null;
-  if (hits[0].start > 2) return null;
-  const first = labelIndex(hits[0].label);
-  for (let i = 0; i < hits.length; i++) {
-    if (labelIndex(hits[i].label) !== first + i) return null;
+  if (!hits.length) return null;
+
+  if (hits.length >= 2 && hits[0].start <= 2) {
+    const first = labelIndex(hits[0].label);
+    if (hits.every((hit, i) => labelIndex(hit.label) === first + i)) {
+      const parts: string[] = [];
+      for (let i = 0; i < hits.length; i++) {
+        const end = i + 1 < hits.length ? hits[i + 1].start : text.length;
+        const part = cleanPart(text.slice(hits[i].end, end));
+        if (!part) return null;
+        parts.push(part);
+      }
+      return parts;
+    }
   }
-  const parts: string[] = [];
-  for (let i = 0; i < hits.length; i++) {
-    const end = i + 1 < hits.length ? hits[i + 1].start : text.length;
-    const part = cleanPart(text.slice(hits[i].end, end));
-    if (!part) return null;
-    parts.push(part);
+
+  if (
+    expectedStartIndex !== undefined &&
+    hits[0].start > 2 &&
+    hits.every(
+      (hit, i) => !hit.dottedNumeric && labelIndex(hit.label) === expectedStartIndex + 1 + i,
+    )
+  ) {
+    const firstPart = cleanPart(text.slice(0, hits[0].start));
+    if (!firstPart) return null;
+    const parts: string[] = [firstPart];
+    for (let i = 0; i < hits.length; i++) {
+      const end = i + 1 < hits.length ? hits[i + 1].start : text.length;
+      const part = cleanPart(text.slice(hits[i].end, end));
+      if (!part) return null;
+      parts.push(part);
+    }
+    return parts;
   }
-  return parts;
+
+  return null;
 }
 
 /** Removes a single leading label that matches the expected option position. */
@@ -85,6 +124,7 @@ function stripLeadingLabel(text: string, expected: number): string {
  * Splits merged options across the whole array and remaps the correct answer.
  *
  * - `["a) 2,120.50 b) 2,520.50", "c) 2,820.50 d) 1,920.50"]` becomes four options.
+ * - `["2,120.50 b) 2,520.50", "2,322.50 d) 2,320.50"]` becomes four options.
  * - A correct index pointing at a split original keeps pointing at the first fragment it
  *   produced (or the remapped fragment when the original moved).
  */
@@ -97,14 +137,15 @@ export function splitInlineOptions(
   const origin: number[] = [];
   for (let index = 0; index < options.length; index++) {
     const raw = String(options[index] ?? '');
-    const parts = splitOneMergedOption(raw);
+    const expected = out.length;
+    const parts = splitOneMergedOption(raw, expected);
     if (parts && parts.length > 1 && out.length + parts.length <= 8) {
       for (const part of parts) {
         out.push(part);
         origin.push(index);
       }
     } else {
-      out.push(stripLeadingLabel(raw, index));
+      out.push(stripLeadingLabel(raw, expected));
       origin.push(index);
     }
   }
@@ -128,5 +169,82 @@ export function normaliseQuestionOptions(
   return {
     options: result.options,
     correctIndex: Math.min(Math.max(0, result.correctIndex), Math.max(0, result.options.length - 1)),
+  };
+}
+
+function optionScheme(options: readonly { id: string; label: string }[]) {
+  const firstId = options[0]?.id ?? '0';
+  const firstLabel = options[0]?.label ?? 'A';
+  const idAt = (i: number) => {
+    if (/^[A-H]$/.test(firstId)) return String.fromCharCode(65 + i);
+    if (/^[a-h]$/.test(firstId)) return String.fromCharCode(97 + i);
+    if (/^1$/.test(firstId)) return String(i + 1);
+    return String(i);
+  };
+  const labelAt = (i: number) => {
+    if (/^[a-h]$/.test(firstLabel)) return String.fromCharCode(97 + i);
+    if (/^[1-8]$/.test(firstLabel)) return String(i + 1);
+    return String.fromCharCode(65 + i);
+  };
+  return { idAt, labelAt };
+}
+
+function normaliseMcq(q: MCQ): MCQ {
+  const hasPlaceholderSolution =
+    !!q.sourceSolution && /^See slide box\b/i.test(q.sourceSolution.text.trim());
+  const hasPlaceholderExplanation = /^Extracted directly from slide box\b/i.test(
+    q.explanation.trim(),
+  );
+  const isLegacyUnverified = hasPlaceholderSolution || hasPlaceholderExplanation;
+
+  const currentAnswerIdx = Math.max(
+    0,
+    q.options.findIndex((o) => o.id === q.answerId),
+  );
+  const split = splitInlineOptions(
+    q.options.map((o) => o.text),
+    currentAnswerIdx,
+  );
+
+  if (!split.changed && !isLegacyUnverified) return q;
+
+  let options = q.options;
+  let answerId = q.answerId;
+  if (split.changed) {
+    const { idAt, labelAt } = optionScheme(q.options);
+    options = split.options.map((text, idx) => ({
+      id: idAt(idx),
+      label: labelAt(idx),
+      text,
+    }));
+    const safeIdx = Math.min(Math.max(0, split.correctIndex), options.length - 1);
+    answerId = idAt(safeIdx);
+  }
+
+  return {
+    ...q,
+    options,
+    answerId,
+    ...(isLegacyUnverified
+      ? {
+          answerVerified: false,
+          explanation: hasPlaceholderExplanation ? '' : q.explanation,
+          sourceSolution: hasPlaceholderSolution ? undefined : q.sourceSolution,
+        }
+      : {}),
+  };
+}
+
+/**
+ * Pure bank-level migration that splits any persisted merged options (preserving option
+ * id/label schemes and remapping `answerId`) and strips legacy slide-box placeholders into
+ * honest unverified questions (`answerVerified: false`).
+ */
+export function normaliseBankOptions(bank: Bank): Bank {
+  const nextQuestions = bank.questions.map(normaliseMcq);
+  if (nextQuestions.every((q, i) => q === bank.questions[i])) return bank;
+  return {
+    ...bank,
+    questions: nextQuestions,
   };
 }

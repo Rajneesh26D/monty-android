@@ -23,7 +23,7 @@ import {
 } from '../pdf/content';
 import { repairWorkedChoices, workedQuestions } from '../pdf/workedQuestions';
 import { QuestionParser } from '../pdf/questions';
-import { normaliseQuestionOptions } from '../pdf/optionSplit';
+import { normaliseBankOptions, normaliseQuestionOptions } from '../pdf/optionSplit';
 import { repairMathBank } from '../core/repairMathBank';
 import { extractGeneral } from './api';
 import { AggregateAgentError } from './aiOrchestrator';
@@ -115,11 +115,12 @@ async function loadBank(id: string) {
       /* Missing/offline originals must not block an existing study bank. Retry on reopening. */
     }
   }
+  bank = normaliseBankOptions(bank);
   banks.set(id, bank);
   return bank;
 }
 export async function saveBank(bank: Bank) {
-  const data = bankSchema.parse(bank);
+  const data = bankSchema.parse(normaliseBankOptions(bank));
   await saveAttachment(bank.id, new TextEncoder().encode(JSON.stringify(data)), 'application/json');
   banks.set(bank.id, data);
 }
@@ -168,6 +169,7 @@ export async function addImportedQuiz(file: File, folderId: string, commit: Comm
     pages: [q.page],
     origin: 'import',
     answerOrigin: 'import',
+    answerVerified: true,
     evidence: `Imported from ${file.name}`,
     explanation: q.explanation,
   }));
@@ -769,6 +771,7 @@ async function generalBank(
         pages: [q.page],
         origin: q.generated ? 'ai' : 'pdf',
         answerOrigin: q.generated ? 'ai' : 'pdf',
+        answerVerified: true,
         evidence: q.evidence,
         explanation: q.explanation,
         sourceSolution: q.sourceSolution,

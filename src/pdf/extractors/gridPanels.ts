@@ -6,7 +6,7 @@ import { AggregateAgentError } from '../../services/aiOrchestrator';
 import { canUseConnectedCloudAi } from '../../services/cloud';
 import type { GeneralOutput } from '../../../shared/general';
 import { linesOf, type PageData } from '../parser';
-import { normaliseQuestionOptions } from '../optionSplit';
+import { normaliseQuestionOptions, splitInlineOptions } from '../optionSplit';
 import { readingText } from '../readingText';
 import type { openPdf } from '../reader';
 import { readJob, saveJob } from '../../storage/repository';
@@ -67,6 +67,7 @@ const panelAiResponseSchema = z.object({
           .nullish()
           .transform((v) => v ?? []),
         correctIndex: optionalNonNegativeInt,
+        answerOrigin: z.enum(['pdf', 'ai']).optional(),
         explanation: safeStr(4000),
         solutionText: safeStr(12000),
         solutionSide: z
@@ -214,41 +215,46 @@ function deriveSolutionSubRegion(
 
 function localFallbackPanelItem(panel: PanelSlice, bankId: string): { study?: StudyItem; mcq?: MCQ } {
   const qMatch = panel.text.match(/(?:^|\n)\s*Q\.?\s*(\d{1,4})\b/i);
-  const choiceMatches = [...panel.text.matchAll(/(?:^|\n)\s*([a-dA-D])[.)]\s+([^\n]+)/g)];
-  if (choiceMatches.length >= 2) {
-    const number = qMatch ? Number(qMatch[1]) : panel.index;
-    const stemPart = panel.text
-      .slice(0, choiceMatches[0].index)
-      .replace(/Q\.?\s*\d{1,4}/i, '')
-      .trim();
-    const options = choiceMatches.slice(0, 4).map((m, idx) => ({
-      id: String(idx),
-      label: String.fromCharCode(65 + idx),
-      text: m[2].trim(),
-    }));
-    return {
-      mcq: {
-        id: `${bankId}-q${panel.index}`,
-        number,
-        stem: stemPart || `Slide ${panel.index} Question ${number}`,
-        meaningHi: '',
-        passage: '',
-        options,
-        answerId: '0',
-        page: panel.page,
-        pages: [panel.page],
-        origin: 'pdf',
-        answerOrigin: 'pdf',
-        evidence: stemPart.slice(0, 120) || `Panel ${panel.index}`,
-        explanation: 'Extracted directly from slide box. Open slide view if handwritten notes are attached.',
-        questionRegion: panel.region,
-        solutionRegion: panel.region,
-        sourceSolution: {
-          text: `See slide box ${panel.index} on PDF page ${panel.page}.`,
+  const choiceMatches = [
+    ...panel.text.matchAll(/(?:^|\n)\s*(?:\(([a-hA-H1-8])\)|([a-hA-H1-8])[.)])\s+([^\n]+)/g),
+  ];
+  if (choiceMatches.length >= 1) {
+    const split = splitInlineOptions(
+      choiceMatches.map((m) => m[0].trim()),
+      0,
+    );
+    if (split.options.length >= 2) {
+      const number = qMatch ? Number(qMatch[1]) : panel.index;
+      const stemPart = panel.text
+        .slice(0, choiceMatches[0].index)
+        .replace(/Q\.?\s*\d{1,4}/i, '')
+        .trim();
+      const options = split.options.slice(0, 8).map((text, idx) => ({
+        id: String(idx),
+        label: String.fromCharCode(65 + idx),
+        text: text.trim(),
+      }));
+      return {
+        mcq: {
+          id: `${bankId}-q${panel.index}`,
+          number,
+          stem: stemPart || `Slide ${panel.index} Question ${number}`,
+          meaningHi: '',
+          passage: '',
+          options,
+          answerId: '0',
+          page: panel.page,
           pages: [panel.page],
+          origin: 'pdf',
+          answerOrigin: 'pdf',
+          answerVerified: false,
+          evidence: stemPart.slice(0, 120) || `Panel ${panel.index}`,
+          explanation: '',
+          questionRegion: panel.region,
+          solutionRegion: panel.region,
         },
-      },
-    };
+      };
+    }
   }
 
   const lines = panel.text
@@ -331,6 +337,7 @@ function mapCloudOutputToPanels(
         stem: question.stem,
         options: question.options,
         correctIndex: question.correctIndex,
+        answerOrigin: question.generated ? 'ai' : 'pdf',
         explanation: question.explanation || question.sourceSolution?.text || '',
         solutionText: question.sourceSolution?.text || question.explanation || '',
         solutionSide: 'full',
@@ -559,10 +566,11 @@ Return strict JSON: {"panels":[{"panelIndex":1,"kind":"study","title":"...","sum
         const number = sourceNumber
           ? Number(sourceNumber[1])
           : (aiItem.questionNumber ?? questions.length + 1);
+        const hasVerifiedAnswer = aiItem.correctIndex != null;
         const split = normaliseQuestionOptions(aiItem.options, aiItem.correctIndex ?? 0);
         const answerIdx = Math.min(Math.max(0, split.correctIndex), split.options.length - 1);
-        const solText =
-          aiItem.solutionText.trim() || aiItem.explanation.trim() || `Slide ${panel.index} worked steps`;
+        const solText = aiItem.solutionText.trim();
+        const explanationText = aiItem.explanation.trim() || solText;
         questions.push({
           id: `${bankId}-q${panel.index}`,
           number,
@@ -578,14 +586,17 @@ Return strict JSON: {"panels":[{"panelIndex":1,"kind":"study","title":"...","sum
           page: panel.page,
           pages: [panel.page],
           origin: 'pdf',
-          answerOrigin: 'pdf',
+          answerOrigin: aiItem.answerOrigin ?? (hasVerifiedAnswer && !solText && explanationText ? 'ai' : 'pdf'),
+          answerVerified: hasVerifiedAnswer,
           evidence: aiItem.stem.trim().slice(0, 140),
-          explanation: aiItem.explanation.trim() || solText,
-          sourceSolution: { text: solText, pages: [panel.page] },
+          explanation: hasVerifiedAnswer ? explanationText : '',
+          ...(hasVerifiedAnswer && solText ? { sourceSolution: { text: solText, pages: [panel.page] } } : {}),
           ...(captureVisualCrops
             ? {
                 questionRegion: panel.region,
-                solutionRegion: deriveSolutionSubRegion(panel.region, aiItem.solutionSide),
+                solutionRegion: hasVerifiedAnswer
+                  ? deriveSolutionSubRegion(panel.region, aiItem.solutionSide)
+                  : panel.region,
               }
             : {}),
         });

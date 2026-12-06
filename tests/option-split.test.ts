@@ -42,10 +42,21 @@ describe('inline option repair', () => {
     expect(splitOneMergedOption('a) 10 b) 20 c) 30 d) 40')).toEqual(['10', '20', '30', '40']);
   });
 
+  it('splits label-stripped merged options when expected indices match', () => {
+    const result = splitInlineOptions(['2,120.50 b) 2,520.50', '2,322.50 d) 2,320.50'], 1);
+    expect(result.changed).toBe(true);
+    expect(result.options).toEqual(['2,120.50', '2,520.50', '2,322.50', '2,320.50']);
+    expect(result.correctIndex).toBe(2);
+    expect(result.options[result.correctIndex]).toBe('2,322.50');
+  });
+
   it('does not split decimals, prose, or initials', () => {
     expect(splitOneMergedOption('2,120.50')).toBeNull();
+    expect(splitOneMergedOption('2,120.50', 0)).toBeNull();
+    expect(splitOneMergedOption('Step 2. Multiply by 10', 0)).toBeNull();
     expect(splitOneMergedOption('A. P. J. Abdul Kalam')).toBeNull();
     expect(splitOneMergedOption('Choose the correct option a) careful b) careless')).toBeNull();
+    expect(splitOneMergedOption('Choose the correct option a) careful b) careless', 0)).toBeNull();
     expect(splitOneMergedOption('The rate rose by 2.5% in 2024')).toBeNull();
   });
 

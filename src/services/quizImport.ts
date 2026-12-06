@@ -61,6 +61,13 @@ function resolveAnswer(
   return { index: 0, found: false };
 }
 
+function firstNonEmptyString(...values: unknown[]): string {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return '';
+}
+
 function rawQuestionToParsed(raw: RawQuestion, number: number): ParsedQuizQuestion | null {
   const stem = String(raw.stem ?? raw.question ?? raw.text ?? raw.title ?? '').trim();
   const rawOptions = Array.isArray(raw.options)
@@ -90,9 +97,14 @@ function rawQuestionToParsed(raw: RawQuestion, number: number): ParsedQuizQuesti
     passage: String(raw.passage ?? raw.direction ?? raw.instructions ?? '').trim(),
     options,
     correctIndex,
-    explanation: String(
-      raw.explanation ?? raw.theoryExplanation ?? raw.solution ?? raw.pyqAnswer ?? '',
-    ).trim(),
+    explanation: firstNonEmptyString(
+      raw.explanation,
+      raw.theoryExplanation,
+      raw.theory,
+      raw.solution,
+      raw.analysis,
+      raw.pyqAnswer,
+    ),
     page: Math.max(1, Number(raw.page ?? number) || number),
   };
 }

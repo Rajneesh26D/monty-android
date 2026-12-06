@@ -40,7 +40,7 @@ import type { Commit } from '../services/importer';
 import { addPractice, addImportedQuiz, importPractice, readBank, saveBank } from '../services/workspace';
 import { downloadSavedFile, readAttachment, removeAttachment } from '../storage/repository';
 import { pdfName } from '../services/openPdf';
-import { startExam, time, createExamSet } from '../core/exams';
+import { startExam, time, createExamSet, scoredExamSummary } from '../core/exams';
 import { NotesPanel } from './NotesPanel';
 import { usePdfViewer } from './FileViewer';
 import { MCQView } from './MCQView';
@@ -96,6 +96,7 @@ export function StudyFolder({
     key: string;
     questions: MCQ[];
     study: StudyItem[];
+    unverifiedCount: number;
     error?: string;
   } | null>(null);
   const controller = useRef<AbortController | null>(null),
@@ -288,7 +289,7 @@ export function StudyFolder({
     let cancelled = false;
     const load = async () => {
       const source = JSON.parse(quizSourceKey) as { bookmarks?: string[]; banks?: string[] };
-      let questions: MCQ[] = [],
+      let allQuestions: MCQ[] = [],
         study: StudyItem[] = [];
       if (source.bookmarks) {
         const bankIds = [...new Set(source.bookmarks.map((ref) => ref.split('|')[0]))];
@@ -298,14 +299,16 @@ export function StudyFolder({
         for (const ref of source.bookmarks) {
           const [id, , key] = ref.split('|');
           const q = banks.get(id)?.questions.find((q) => q.id === key);
-          if (q) questions.push(q);
+          if (q) allQuestions.push(q);
         }
       } else {
         const banks = await Promise.all((source.banks ?? []).map(readBank));
-        questions = banks.flatMap((b) => b.questions);
+        allQuestions = banks.flatMap((b) => b.questions);
         study = banks.flatMap((b) => b.study);
       }
-      if (!cancelled) setQuizSource({ key: quizSourceKey, questions, study });
+      const questions = allQuestions.filter((q) => q.answerVerified !== false);
+      const unverifiedCount = allQuestions.length - questions.length;
+      if (!cancelled) setQuizSource({ key: quizSourceKey, questions, study, unverifiedCount });
     };
     void load().catch((error) => {
       if (!cancelled)
@@ -313,6 +316,7 @@ export function StudyFolder({
           key: quizSourceKey,
           questions: [],
           study: [],
+          unverifiedCount: 0,
           error: error instanceof Error ? error.message : 'Could not load the selected questions.',
         });
     });
@@ -533,6 +537,7 @@ export function StudyFolder({
   }
   if (result?.latest) {
     if (!bank || bank.id !== result.bankId) return <p>Opening result…</p>;
+    const summary = scoredExamSummary(result, bank) ?? result.latest;
     return analysis ? (
       <ExamAnalysis
         key={result.id}
@@ -555,10 +560,11 @@ export function StudyFolder({
         </button>
         <ResultSummaryCard
           title={result.name}
-          correct={result.latest.correct}
-          wrong={result.latest.wrong}
-          unanswered={result.latest.unanswered}
-          total={result.latest.total}
+          correct={summary.correct}
+          wrong={summary.wrong}
+          unanswered={summary.unanswered}
+          total={summary.total}
+          subtitle={summary.total === 0 ? 'Unverified PDF questions are not scored' : undefined}
           elapsedText={time(result.latest.elapsedMs)}
         />
         <button
@@ -1013,6 +1019,14 @@ export function StudyFolder({
                   </div>
                 )}
                 {readyQuizSource?.error && <p role="alert">{readyQuizSource.error}</p>}
+                {readyQuizSource && readyQuizSource.unverifiedCount > 0 && (
+                  <p className="notice">
+                    {readyQuizSource.unverifiedCount} question
+                    {readyQuizSource.unverifiedCount === 1 ? ' has' : 's have'} no verified answer
+                    and {readyQuizSource.unverifiedCount === 1 ? 'is' : 'are'} excluded from scored
+                    tests (still available in Practice).
+                  </p>
+                )}
                 <QuestionSelection
                   total={availableQuestions}
                   value={questionSelection}

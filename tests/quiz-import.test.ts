@@ -18,8 +18,18 @@ describe('quiz file import', () => {
       'next summer.',
     ]);
     expect(quiz.questions[0].correctIndex).toBe(0);
-    expect(quiz.questions[0].explanation).toContain('subjective case'.replace('s', 'S'));
+    expect(quiz.questions[0].explanation).toContain('Subjective case.');
     expect(quiz.questions[1].correctIndex).toBe(2);
+  });
+
+  it('uses theoryExplanation even when explanation is an empty string', () => {
+    const html = `<!doctype html><html><body><script>
+      const QUESTIONS = [
+        {"id":7,"question":"Each of the boys ____ present.","options":["was","were"],"correct":0,"explanation":"","theoryExplanation":"Singular verb with each of."}
+      ];
+    </script></body></html>`;
+    const quiz = parseQuizContent('Pronoun_PYQ_Test.html', html);
+    expect(quiz.questions[0].explanation).toBe('Singular verb with each of.');
   });
 
   it('accepts a plain JSON array and a { questions } wrapper', () => {

@@ -82,6 +82,7 @@ export async function recoverMaths(
           ?.pages ?? [q.page],
         origin: 'pdf',
         answerOrigin: q.answerOrigin,
+        answerVerified: true,
         evidence: q.evidence,
         explanation: q.explanation,
         sourceSolution: options.solutions?.get(q.number) ?? q.sourceSolution,

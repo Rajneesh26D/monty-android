@@ -12,9 +12,9 @@
 }
 .app-shell.monty-shell > .app-header {
   flex: 0 0 auto;
-  height: calc(56px + env(safe-area-inset-top));
+  height: auto;
   min-height: calc(56px + env(safe-area-inset-top));
-  padding: env(safe-area-inset-top) var(--page-gutter) 0;
+  padding: calc(6px + env(safe-area-inset-top)) var(--page-gutter) 6px;
   display: flex;
   align-items: center;
   gap: 12px;
