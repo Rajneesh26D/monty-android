@@ -71,6 +71,62 @@ Answer key
     expect(quiz.questions[0].correctIndex).toBe(1);
   });
 
+  it('splits inline options in a JSON question and keeps its answer', () => {
+    const quiz = parseQuizContent(
+      'inline.json',
+      JSON.stringify([
+        {
+          question: 'What is 2 + 2? (a) 3 (b) 4 (c) 5 (d) 6',
+          answer: 'b',
+        },
+      ]),
+    );
+    expect(quiz.questions[0].options).toEqual(['3', '4', '5', '6']);
+    expect(quiz.questions[0].correctIndex).toBe(1);
+  });
+
+  it('reads questions from the visible text of an HTML page', () => {
+    const html = `<html><body>
+      <p>1. Which word is a noun?</p>
+      <p>(a) Run</p><p>(b) Happy</p><p>(c) Garden</p><p>(d) Quickly</p>
+      <p>2. Choose the pronoun.</p>
+      <p>(a) They</p><p>(b) Table</p><p>(c) Green</p><p>(d) Slowly</p>
+      <p>Answer key</p><p>1. c</p><p>2. a</p>
+    </body></html>`;
+    const quiz = parseQuizContent('visible.html', html);
+    expect(quiz.questions).toHaveLength(2);
+    expect(quiz.questions[0].options).toEqual(['Run', 'Happy', 'Garden', 'Quickly']);
+    expect(quiz.questions[0].correctIndex).toBe(2);
+    expect(quiz.questions[1].correctIndex).toBe(0);
+  });
+
+  it('reads Markdown headings and bullet options', () => {
+    const text = `# Grammar quiz
+
+## 1. Pick the verb
+- (a) Blue
+- (b) Runs
+- (c) Slowly
+- (d) Table
+
+## 2. Pick the adverb
+- A) Happy
+- B) Garden
+- C) Quickly
+- D) Stone
+
+## Answer key
+
+1. b
+2. c`;
+    const quiz = parseQuizContent('grammar.md', text);
+    expect(quiz.questions).toHaveLength(2);
+    expect(quiz.questions[0].options).toEqual(['Blue', 'Runs', 'Slowly', 'Table']);
+    expect(quiz.questions[0].correctIndex).toBe(1);
+    expect(quiz.questions[0].stem).toContain('Pick the verb');
+    expect(quiz.questions[1].correctIndex).toBe(2);
+  });
+
   it('rejects files without questions', () => {
     expect(() => parseQuizContent('empty.txt', 'Just a note with no questions.')).toThrow(
       /No quiz questions were found/i,

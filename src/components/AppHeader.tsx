@@ -14,8 +14,10 @@ export function AppHeader({ title = 'Study library' }: { title?: string }) {
         <strong className="header-location" title={title}>
           {title}
         </strong>
-        <AgentModelChip />
-        <CloudStatus />
+        <div className="header-status-line">
+          <AgentModelChip />
+          <CloudStatus />
+        </div>
       </div>
     </header>
   );

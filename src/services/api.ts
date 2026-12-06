@@ -254,6 +254,20 @@ export async function extractGeneral(
     });
     return parsed;
   } catch (backendError) {
+    emitAgentStatus({
+      active: false,
+      taskLabel: `Extract ${payload.area} content`,
+      agentLabel: 'Cloud backend',
+      model: 'Gemini → InferX → OpenRouter',
+      phase: 'failed',
+      message:
+        backendError instanceof Error
+          ? backendError.message
+          : 'The shared cloud agents could not finish.',
+      attempt: 1,
+      maxAttempts: 3,
+      history: [],
+    });
     throw localError ?? backendError;
   }
 }
@@ -329,6 +343,20 @@ export async function extractMaths(
     });
     return parsed;
   } catch (backendError) {
+    emitAgentStatus({
+      active: false,
+      taskLabel: 'Recover maths questions',
+      agentLabel: 'Cloud backend',
+      model: 'Gemini → InferX → OpenRouter',
+      phase: 'failed',
+      message:
+        backendError instanceof Error
+          ? backendError.message
+          : 'The shared cloud agents could not finish.',
+      attempt: 1,
+      maxAttempts: 3,
+      history: [],
+    });
     throw localError ?? backendError;
   }
 }

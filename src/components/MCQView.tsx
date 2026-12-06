@@ -67,7 +67,9 @@ export function MCQView({
         )}
         {exam && (
           <p className="muted">
-            Sheet question {question.number} · page {question.page}
+            {question.origin === 'import'
+              ? `Imported question ${question.number}`
+              : `Sheet question ${question.number} · page ${question.page}`}
           </p>
         )}
         {questionLabel && <div className="practice-question-number">Question {questionLabel}</div>}

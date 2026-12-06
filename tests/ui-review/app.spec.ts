@@ -537,3 +537,56 @@ test('Settings AI providers dropdown search and extraction prompt sheet pass lay
   await page.getByRole('option', { name: /SuperGrok/ }).click();
   await review(page, info, 'settings-ai-providers');
 });
+
+test('imports a quiz file into the Quiz tab and starts it', async ({ page }) => {
+  await prepare(page, { mode: 'dark', color: 'red' });
+  await page.getByRole('button', { name: 'Maths', exact: false }).first().click();
+  await page.getByRole('button', { name: /^QA Maths/ }).click();
+  await page.locator('.folder-nav').getByRole('button', { name: 'Tests', exact: true }).click();
+  await page.locator('input[type=file][accept*=".json"]').setInputFiles({
+    name: 'imported grammar.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(
+      JSON.stringify([
+        {
+          question: 'Which word is a pronoun?',
+          options: ['Table', 'She', 'Quickly', 'Blue'],
+          answer: 'B',
+        },
+      ]),
+    ),
+  });
+  const imported = page.locator('.test-card').filter({
+    has: page.getByRole('heading', { name: 'imported grammar', exact: true }),
+  });
+  await expect(imported).toBeVisible();
+  await expect(imported.getByText('1 questions', { exact: false })).toBeVisible();
+  await imported.getByRole('button', { name: 'Start test', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Which word is a pronoun?' })).toBeVisible();
+  await expect(page.getByRole('radio', { name: /She/ })).toBeVisible();
+});
+
+test('adds image flashcards and navigates the slide viewer', async ({ page }) => {
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=',
+    'base64',
+  );
+  await prepare(page, { surface: 'obsidian', accent: 'blue' });
+  await page.getByRole('button', { name: 'Maths', exact: false }).first().click();
+  await page.getByRole('button', { name: /^QA Maths/ }).click();
+  await page.getByRole('button', { name: 'Notes', exact: true }).click();
+  await page.getByRole('button', { name: 'Flashcards', exact: true }).click();
+  await page.locator('input[type=file][accept="image/*"]').setInputFiles([
+    { name: 'Card one.png', mimeType: 'image/png', buffer: png },
+    { name: 'Card two.png', mimeType: 'image/png', buffer: png },
+  ]);
+  await page.getByRole('button', { name: 'Open Card one.png' }).click();
+  const viewer = page.getByRole('dialog', { name: /Card one.png/ });
+  await expect(viewer.getByRole('img', { name: 'Card one.png' })).toBeVisible();
+  await viewer.getByRole('button', { name: 'Zoom in' }).click();
+  await viewer.getByRole('button', { name: 'Reset zoom to fit' }).click();
+  await viewer.getByRole('button', { name: /Next/ }).click();
+  await expect(viewer.getByRole('img', { name: 'Card two.png' })).toBeVisible();
+  await viewer.getByRole('button', { name: /Previous/ }).click();
+  await expect(viewer.getByRole('img', { name: 'Card one.png' })).toBeVisible();
+});

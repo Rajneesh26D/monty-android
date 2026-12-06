@@ -210,7 +210,8 @@ function parseHtml(text: string): RawQuestion[] {
 }
 
 const QUESTION_HEAD = /^\s*(?:Q(?:uestion)?\s*[.:]?\s*)?(\d{1,4})\s*[.)]\s*(.+)$/i;
-const OPTION_LINE = /^\s*(?:\(([A-Ha-h1-8])\)|([A-Ha-h1-8])[).:](?:\s+|$)|([1-8])\)(?:\s+|$))\s*(.*)$/;
+const OPTION_LINE =
+  /^\s*(?:[-*+]\s+)?(?:\(([A-Ha-h1-8])\)|([A-Ha-h1-8])[).:](?:\s+|$)|([1-8])\)(?:\s+|$))\s*(.*)$/;
 const ANSWER_LINE =
   /^\s*(?:answer|ans|correct\s*answer|key)\s*[:.\-–]?\s*[\(\[]?([A-Ha-h1-8])[\)\]]?/i;
 const GLOBAL_KEY =
@@ -244,7 +245,11 @@ function parseTextQuestions(raw: string): RawQuestion[] {
     });
   };
   for (const line of text.split('\n')) {
-    const trimmed = line.trim();
+    const trimmed = line
+      .trim()
+      .replace(/^#{1,6}\s+/, '')
+      .replace(/^>\s?/, '')
+      .trim();
     if (!trimmed) continue;
     if (/^(?:answers?|answer\s*key|key)\s*[:.]?\s*$/i.test(trimmed)) continue;
     const answer = trimmed.match(ANSWER_LINE);

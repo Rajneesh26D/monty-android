@@ -166,8 +166,8 @@ export async function addImportedQuiz(file: File, folderId: string, commit: Comm
     answerId: String.fromCharCode(65 + q.correctIndex),
     page: q.page,
     pages: [q.page],
-    origin: 'pdf',
-    answerOrigin: 'pdf',
+    origin: 'import',
+    answerOrigin: 'import',
     evidence: `Imported from ${file.name}`,
     explanation: q.explanation,
   }));

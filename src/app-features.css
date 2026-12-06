@@ -536,3 +536,26 @@
     flex-direction: column-reverse;
   }
 }
+
+/* When zoomed in, allow panning in both directions instead of slide-swipe. */
+.flashcard-stage.is-zoomed {
+  touch-action: pan-x pan-y;
+}
+
+
+/* Keep the model and cloud status on one compact line under the location. */
+.header-status-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: 100%;
+}
+.header-status-line .agent-model {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.header-status-line .cloud-status {
+  min-width: 0;
+  flex: 0 1 auto;
+}
