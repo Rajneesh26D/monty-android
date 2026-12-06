@@ -1,5 +1,6 @@
 export class APIError extends Error {
   diagnostics?: { provider: string; outcome: string; status?: number }[];
+  failedCloudProviders?: ('gemini' | 'inferx' | 'openrouter')[];
   constructor(
     public status: number,
     message: string,

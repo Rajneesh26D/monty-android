@@ -5,7 +5,11 @@ import { linesOf, type PageData } from '../pdf/parser';
 import { readingText } from '../pdf/readingText';
 import { readJob, saveJob } from '../storage/repository';
 import { extractMaths } from './api';
-import { AggregateAgentError } from './aiOrchestrator';
+import {
+  AggregateAgentError,
+  createAiSessionTracker,
+  type AiSessionTracker,
+} from './aiOrchestrator';
 import type { openPdf } from '../pdf/reader';
 import type { Progress } from './importer';
 import { normaliseQuestionOptions } from '../pdf/optionSplit';
@@ -30,8 +34,10 @@ export async function recoverMaths(
     }[];
     solutions?: Map<number, NonNullable<MCQ['sourceSolution']>>;
     onCheckpoint?: (bank: Bank) => Promise<void>;
+    sessionTracker?: AiSessionTracker;
   } = {},
 ): Promise<Bank> {
+  const session = options.sessionTracker ?? createAiSessionTracker();
   const targets = new Set<number>();
   for (const warning of bank.warnings) {
     const q = warning.match(/^Question (\d+):/);
@@ -187,6 +193,7 @@ export async function recoverMaths(
               pages: selectedPages,
             },
             signal,
+            session,
           );
           append(result);
           if (result.unresolved.length && result.diagnostics?.length)

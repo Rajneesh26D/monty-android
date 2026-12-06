@@ -1,9 +1,17 @@
-import type { Bank, MCQ } from '../../shared/monty';
-import { linesOf, type PageData, type TextItem } from './parser';
+import type { Bank, MCQ, PdfRegion } from '../../shared/monty';
+import { computeNormalizedRegion, linesOf, positionedLines, type PageData, type TextItem } from './parser';
 import { splitOneMergedOption } from './optionSplit';
 // Source MCQs share an extractor across subject folders. Answer sheets are
 // collected separately from question columns, including mixed-content pages.
-type Row = { number: number; lines: string[]; page: number; pages: number[]; direction?: string };
+type Row = {
+  number: number;
+  lines: string[];
+  page: number;
+  pages: number[];
+  direction?: string;
+  items: TextItem[];
+  pageMeta: Pick<PageData, 'number' | 'width' | 'height'>;
+};
 const normal = (s: string) => s.normalize('NFKC').replace(/\s+/g, ' ').trim();
 const index = (label: string) =>
   /^[1-8]$/.test(label) ? Number(label) - 1 : label.toUpperCase().charCodeAt(0) - 65;
@@ -11,6 +19,7 @@ const option = /^(?:\(([A-Ha-h1-8])\)|([A-Ha-h1-8])[):.])\s*(.*)$/;
 export class QuestionParser {
   private rows: Row[] = [];
   private keys = new Map<number, string>();
+  private keyRegions = new Map<number, PdfRegion>();
   private explanations = new Map<number, string[]>();
   private answerPage = false;
   private activeKey: number | undefined;
@@ -45,7 +54,8 @@ export class QuestionParser {
     };
     const questionItems = items.filter((i) => i.y < keyY - 2);
     for (const column of columns(questionItems))
-      for (const line of linesOf(column)) {
+      for (const positioned of positionedLines(column)) {
+        const line = positioned.text;
         if (/^(?:find the|choose the|read.*passage|directions?\s*[:.])/i.test(line)) {
           this.direction = line;
           this.awaitingQuestion = true;
@@ -58,6 +68,8 @@ export class QuestionParser {
         if (inlineKey) {
           const number = Number(inlineKey[1]);
           this.key(number, inlineKey[2]);
+          const reg = computeNormalizedRegion(page, positioned.items);
+          if (reg) this.keyRegions.set(number, reg);
           const note = normal(inlineKey[3] || '');
           if (note) this.explanations.set(number, [note]);
           continue;
@@ -91,24 +103,30 @@ export class QuestionParser {
             lines: head[2] ? [head[2]] : [],
             page: page.number,
             pages: [page.number],
+            items: [...positioned.items],
+            pageMeta: { number: page.number, width: page.width, height: page.height },
           });
         } else if (this.awaitingQuestion) {
           this.direction += ' ' + line;
         } else if (last) {
           last.lines.push(line);
+          if (last.page === page.number) last.items.push(...positioned.items);
           if (!last.pages.includes(page.number)) last.pages.push(page.number);
         }
       }
     if (marker || this.answerPage) {
       this.answerPage = true;
       for (const column of columns(items.filter((i) => i.y >= keyY)))
-        for (const line of linesOf(column)) {
+        for (const positioned of positionedLines(column)) {
+          const line = positioned.text;
           const answer = line.match(
             /^(\d+)[.)]\s*Ans(?:wer)?\s*[:.−–-]*\s*\(?([A-Ha-h1-8])\b\)?\s*(.*)$/i,
           );
           if (answer) {
             this.activeKey = Number(answer[1]);
             this.key(this.activeKey, answer[2]);
+            const reg = computeNormalizedRegion(page, positioned.items);
+            if (reg) this.keyRegions.set(this.activeKey, reg);
             const note = normal(answer[3] || '');
             if (note) this.explanations.set(this.activeKey, [note]);
           } else {
@@ -119,11 +137,26 @@ export class QuestionParser {
               for (const m of gridMatches) {
                 this.activeKey = Number(m[1]);
                 this.key(this.activeKey, m[2]);
+                const reg = computeNormalizedRegion(page, positioned.items);
+                if (reg) this.keyRegions.set(this.activeKey, reg);
               }
             } else if (this.activeKey && !/^(?:answers?|solutions?)$/i.test(line)) {
               const stored = this.explanations.get(this.activeKey) || [];
               stored.push(line);
               this.explanations.set(this.activeKey, stored);
+              const existingReg = this.keyRegions.get(this.activeKey);
+              const addReg = computeNormalizedRegion(page, positioned.items);
+              if (existingReg && addReg && existingReg.page === addReg.page) {
+                this.keyRegions.set(this.activeKey, {
+                  page: existingReg.page,
+                  bounds: [
+                    Math.min(existingReg.bounds[0], addReg.bounds[0]),
+                    Math.min(existingReg.bounds[1], addReg.bounds[1]),
+                    Math.max(existingReg.bounds[2], addReg.bounds[2]),
+                    Math.max(existingReg.bounds[3], addReg.bounds[3]),
+                  ],
+                });
+              }
             }
           }
         }
@@ -274,6 +307,8 @@ export class QuestionParser {
         );
         continue;
       }
+      const questionRegion = computeNormalizedRegion(row.pageMeta, row.items);
+      const solutionRegion = this.keyRegions.get(row.number) ?? questionRegion;
       questions.push({
         id: `${id}-q${row.number}`,
         number: row.number,
@@ -292,6 +327,8 @@ export class QuestionParser {
           /^Explanation\s*[-:]\s*/i,
           '',
         ),
+        ...(questionRegion ? { questionRegion } : {}),
+        ...(solutionRegion ? { solutionRegion } : {}),
       });
     }
     const missing = [...this.keys.keys()].filter((n) => !this.rows.some((r) => r.number === n));

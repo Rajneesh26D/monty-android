@@ -34,12 +34,20 @@ import {
   Download,
   NotebookPen,
   StickyNote,
+  ShieldCheck,
 } from 'lucide-react';
 import { type Entry, type State, type QuizTest, type Kind } from '../shared/types';
 import { useStore } from './storage/useStore';
 import { removePdf } from './storage/repository';
 import { exportBackup, importBackup } from './storage/backup';
-import { addDocument, processDocument, repairSourceDocuments } from './services/importer';
+import {
+  addDocument,
+  processDocument,
+  verifyDocumentWithAi,
+  repairSourceDocuments,
+  type DocumentImportOptions,
+} from './services/importer';
+import { PdfImportSheet } from './components/PdfImportSheet';
 import { canQuiz, needsEnrichment } from './core/vocabulary';
 import { createTest, startAttempt, finishAttempt, shuffle, quizPool } from './core/quiz';
 import { WordCard, BookmarkButton } from './components/WordCard';
@@ -99,7 +107,8 @@ export default function App({
   const [activeId, setActiveId] = useState<string | null>(null),
     [analysisId, setAnalysisId] = useState<string | null>(null),
     [resultId, setResultId] = useState<string | null>(null),
-    [editing, setEditing] = useState<Entry | null>(null);
+    [editing, setEditing] = useState<Entry | null>(null),
+    [pendingPdfFiles, setPendingPdfFiles] = useState<File[]>([]);
   const upload = useRef<HTMLInputElement>(null),
     controller = useRef<AbortController | null>(null),
     main = useRef<HTMLElement>(null);
@@ -173,7 +182,7 @@ export default function App({
       })),
     );
   };
-  async function importFiles(files: File[]) {
+  async function importFiles(files: File[], options?: DocumentImportOptions) {
     if (controller.current) return;
     controller.current = new AbortController();
     for (const file of files) {
@@ -185,6 +194,7 @@ export default function App({
           commit,
           (message, percent) => setProgress({ message, percent }),
           controller.current!.signal,
+          options,
         ),
       );
     }
@@ -196,6 +206,22 @@ export default function App({
     controller.current = new AbortController();
     await act(() =>
       processDocument(
+        id,
+        current,
+        commit,
+        (message, percent) => setProgress({ message, percent }),
+        controller.current!.signal,
+        { engine: 'with-ai' },
+      ),
+    );
+    controller.current = null;
+    setProgress(null);
+  }
+  async function verifyDoc(id: string) {
+    if (controller.current) return;
+    controller.current = new AbortController();
+    await act(() =>
+      verifyDocumentWithAi(
         id,
         current,
         commit,
@@ -233,6 +259,7 @@ export default function App({
   async function begin(test: QuizTest) {
     let minutes = test.durationMinutes ?? 15;
     let nextCustomization = test.customization ?? defaultQuizCustomization;
+    let nextMode = test.mode ?? 'test';
     if (test.latest || test.durationMinutes == null) {
       const setup = await chooseSetup(
         test.name,
@@ -241,12 +268,14 @@ export default function App({
         test.customization,
         false,
         test.durationMinutes ?? 15,
+        test.mode ?? 'test',
       );
       if (setup === null) return;
       minutes = setup.minutes;
       nextCustomization = setup;
+      nextMode = setup.mode;
     }
-    const started = startAttempt(test, minutes, nextCustomization);
+    const started = startAttempt(test, minutes, nextCustomization, nextMode);
     await commit((s) => ({ ...s, tests: s.tests.map((t) => (t.id === test.id ? started : t)) }));
     setActiveId(test.id);
     setAnalysisId(null);
@@ -278,9 +307,20 @@ export default function App({
       setup,
       true,
     );
-    const generated = [{ ...test, selectionNumbers: numbers, durationMinutes: setup.minutes }];
+    const generated = [
+      {
+        ...test,
+        selectionNumbers: numbers,
+        durationMinutes: setup.minutes,
+        mode: setup.mode,
+      },
+    ];
     await commit((s) => ({ ...s, tests: [...generated, ...s.tests] }));
-    setToast('Test created. Start it when you are ready.');
+    setToast(
+      setup.mode === 'quiz'
+        ? 'Quiz created. Start it when you are ready.'
+        : 'Test created. Start it when you are ready.',
+    );
     main.current?.scrollTo({ top: 0 });
     setResultId(null);
     setAnalysisId(null);
@@ -398,8 +438,12 @@ export default function App({
             )}
             <p className="muted">
               {test.questions.length} questions ·{' '}
-              {test.durationMinutes === 0 ? 'Untimed' : `${test.durationMinutes ?? 15} min`} ·{' '}
-              {date(test.createdAt)}
+              {test.mode === 'quiz'
+                ? 'Quiz Mode · Untimed'
+                : test.durationMinutes === 0
+                  ? 'Untimed'
+                  : `${test.durationMinutes ?? 15} min`}{' '}
+              · {date(test.createdAt)}
             </p>
           </div>
         </div>
@@ -429,7 +473,10 @@ export default function App({
             setResultId(null);
           }}
         >
-          Resume {test.latest ? 'reattempt' : 'test'} <ArrowRight size={16} />
+          {test.mode === 'quiz'
+            ? 'Resume quiz'
+            : `Resume ${test.latest ? 'reattempt' : 'test'}`}{' '}
+          <ArrowRight size={16} />
         </button>
       )}
       {test.latest ? (
@@ -469,7 +516,7 @@ export default function App({
       ) : (
         !test.draft && (
           <button className="secondary full" onClick={() => void act(() => begin(test))}>
-            Start test
+            {test.mode === 'quiz' ? 'Start quiz' : 'Start test'}
           </button>
         )
       )}
@@ -643,7 +690,7 @@ export default function App({
                 onChange={(e) => {
                   const files = Array.from(e.target.files || []);
                   e.target.value = '';
-                  void importFiles(files);
+                  if (files.length) setPendingPdfFiles(files);
                 }}
               />
               {!state.documents.length ? (
@@ -715,13 +762,25 @@ export default function App({
                                   : 'Import paused'}
                               </span>
                               {doc.error && <p>{doc.error}</p>}
-                              <button
-                                className="text-button"
-                                disabled={!!progress}
-                                onClick={() => void retry(doc.id)}
-                              >
-                                <RefreshCw size={14} /> Retry missing information
-                              </button>
+                              <div className="actions">
+                                <button
+                                  className="text-button"
+                                  disabled={!!progress}
+                                  onClick={() => void retry(doc.id)}
+                                >
+                                  <RefreshCw size={14} /> Retry missing information
+                                </button>
+                                {doc.entryIds.length > 0 && (
+                                  <button
+                                    type="button"
+                                    className="text-button"
+                                    disabled={!!progress}
+                                    onClick={() => void verifyDoc(doc.id)}
+                                  >
+                                    <ShieldCheck size={14} /> Verify with AI
+                                  </button>
+                                )}
+                              </div>
                             </div>
                           )}
                           <div className="document-actions">
@@ -1106,6 +1165,25 @@ export default function App({
           }
         />
       )}
+      <PdfImportSheet
+        open={pendingPdfFiles.length > 0}
+        fileNames={pendingPdfFiles.map((f) => f.name)}
+        areaLabel={folderName}
+        defaultCaptureImages={false}
+        hideAiCustomPrompt
+        onClose={() => setPendingPdfFiles([])}
+        onConfirm={(opts) => {
+          const filesToRun = pendingPdfFiles;
+          setPendingPdfFiles([]);
+          if (filesToRun.length) {
+            void importFiles(filesToRun, {
+              engine: opts.engine,
+              aiVariant: opts.aiVariant,
+              captureVisualCrops: opts.captureVisualCrops,
+            });
+          }
+        }}
+      />
     </div>
   );
 }

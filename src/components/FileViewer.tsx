@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { readAttachment, readPdf, download } from '../storage/repository';
 import { isPdf, openNativePdf, pdfName, type PdfSource } from '../services/openPdf';
-import { openPdf } from '../pdf/reader';
+import { acquirePdfSession, type PdfSessionHandle } from '../services/pdfSession';
 import { useOverlayBack } from '../services/backNavigation';
 import { TransferBanner } from './TransferBanner';
 
@@ -121,7 +121,7 @@ export function FileViewer({
       </header>
       {error && <p role="alert">{error}</p>}
       {!file && !error && <p role="status">Opening file…</p>}
-      {file && pdf && <PdfPages bytes={file} fileName={name} />}
+      {file && pdf && <PdfPages bytes={file} fileName={name} attachmentId={id} legacy={legacy} />}
       {file && !pdf && mime.startsWith('image/') && url && (
         <ImageViewerStage src={url} alt={name} fileName={name} />
       )}
@@ -149,8 +149,19 @@ function ImageViewerStage({ src, alt, fileName }: { src: string; alt: string; fi
   );
 }
 
-function PdfPages({ bytes, fileName }: { bytes: Uint8Array; fileName: string }) {
-  const [document, setDocument] = useState<Awaited<ReturnType<typeof openPdf>>>();
+function PdfPages({
+  bytes,
+  fileName,
+  attachmentId,
+  legacy,
+}: {
+  bytes: Uint8Array;
+  fileName: string;
+  attachmentId?: string;
+  legacy?: boolean;
+}) {
+  const [document, setDocument] = useState<PdfSessionHandle>();
+  const [preloadProgress, setPreloadProgress] = useState<{ loaded: number; total: number } | null>(null);
   const [error, setError] = useState('');
   const [page, setPage] = useState(1);
   const [preview, setPreview] = useState<{ page: number; url: string }>();
@@ -170,20 +181,32 @@ function PdfPages({ bytes, fileName }: { bytes: Uint8Array; fileName: string }) 
 
   useEffect(() => {
     let active = true;
-    // PDF.js transfers ownership of the bytes to its worker. Keep the original for Download.
-    const opening = openPdf(bytes.slice());
+    const sessionKey = attachmentId ?? `inline-${fileName}-${bytes.length}`;
+    const opening = acquirePdfSession(sessionKey, {
+      legacy,
+      bytes,
+    });
     void opening
       .then((pdf) => {
-        if (active) setDocument(pdf);
+        if (!active) return;
+        setDocument(pdf);
+        setPreloadProgress({ loaded: 0, total: pdf.count });
+        void pdf
+          .preloadAllPages((loaded, total) => {
+            if (active) setPreloadProgress(loaded >= total ? null : { loaded, total });
+          })
+          .catch(() => {
+            if (active) setPreloadProgress(null);
+          });
       })
       .catch((err) => {
         if (active) setError(err instanceof Error ? err.message : 'Could not open this PDF.');
       });
     return () => {
       active = false;
-      void opening.then((pdf) => pdf.close()).catch(() => {});
+      void opening.then((pdf) => pdf.release()).catch(() => {});
     };
-  }, [bytes]);
+  }, [bytes, attachmentId, legacy, fileName]);
 
   useEffect(() => {
     if (!document) return;
@@ -192,7 +215,12 @@ function PdfPages({ bytes, fileName }: { bytes: Uint8Array; fileName: string }) 
     void document
       .image(page, undefined, 3, 2600)
       .then((url) => {
-        if (active) setPreview({ page, url });
+        if (active) {
+          setPreview({ page, url });
+          // Pre-warm adjacent pages smoothly so turning pages is instant.
+          if (page + 1 <= document.count) void document.image(page + 1, undefined, 3, 2600).catch(() => {});
+          if (page - 1 >= 1) void document.image(page - 1, undefined, 3, 2600).catch(() => {});
+        }
       })
       .catch(() => {
         if (active) setError('Could not display this PDF page.');
@@ -209,7 +237,11 @@ function PdfPages({ bytes, fileName }: { bytes: Uint8Array; fileName: string }) 
       fileName={`${fileName.replace(/\.pdf$/i, '')}-p${page}`}
       zoomAriaLabel="PDF zoom"
       error={error}
-      loadingMessage="Opening PDF page…"
+      loadingMessage={
+        preloadProgress
+          ? `Loading PDF pages ${preloadProgress.loaded} of ${preloadProgress.total}…`
+          : 'Opening PDF page…'
+      }
       pageKey={page}
       extraToolbar={
         document ? (

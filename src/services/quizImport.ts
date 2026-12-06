@@ -1,12 +1,17 @@
 import { splitOneMergedOption } from '../pdf/optionSplit';
 
+export const MAX_QUIZ_HTML_IMPORT_BYTES = 50 * 1024 * 1024; // 50 MB (>= 15 MB required)
+
 export interface ParsedQuizQuestion {
   stem: string;
   passage: string;
+  topic?: string;
   options: string[];
   correctIndex: number;
   explanation: string;
   page: number;
+  questionImage?: string;
+  solutionImage?: string;
 }
 
 export interface ParsedQuiz {
@@ -17,7 +22,7 @@ export interface ParsedQuiz {
 
 type RawQuestion = Record<string, unknown>;
 
-const MAX_QUESTIONS = 500;
+const MAX_QUESTIONS = 5000;
 const LABEL_RE = /^[A-Ha-h]$/;
 
 function letterIndex(label: string): number {
@@ -35,22 +40,73 @@ function optionText(value: unknown): string {
   return '';
 }
 
+/**
+ * Normalizes embedded base64 strings or data URLs into displayable `data:image/...` URLs.
+ * Supports WebP (`UklGR`), PNG (`iVBOR`), JPEG (`/9j/`), GIF (`R0lGOD`), SVG, or existing URLs.
+ */
+export function normalizeEmbeddedImage(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  if (/^(?:data:image\/|https?:\/\/|blob:)/i.test(trimmed)) return trimmed;
+  const compact = trimmed.replace(/\s+/g, '');
+  if (compact.length < 16 || !/^[A-Za-z0-9+/=_-]+$/.test(compact)) return undefined;
+  if (compact.startsWith('UklGR')) return `data:image/webp;base64,${compact}`;
+  if (compact.startsWith('iVBOR')) return `data:image/png;base64,${compact}`;
+  if (compact.startsWith('/9j/')) return `data:image/jpeg;base64,${compact}`;
+  if (compact.startsWith('R0lGOD')) return `data:image/gif;base64,${compact}`;
+  if (compact.startsWith('PHN2Zy') || compact.startsWith('PD94bW'))
+    return `data:image/svg+xml;base64,${compact}`;
+  return `data:image/webp;base64,${compact}`;
+}
+
+function extractOptionsWithKeys(raw: RawQuestion): { options: string[]; keys: string[] } {
+  const source = raw.options ?? raw.choices ?? raw.answers;
+  if (Array.isArray(source)) {
+    const options = source.map(optionText).filter(Boolean);
+    return {
+      options,
+      keys: options.map((_, idx) => String.fromCharCode(97 + idx)),
+    };
+  }
+  if (source && typeof source === 'object') {
+    const entries = Object.entries(source as Record<string, unknown>)
+      .map(([k, v]) => [k.trim(), optionText(v)] as const)
+      .filter(([, text]) => Boolean(text));
+    entries.sort(([a], [b]) => {
+      const al = a.toLowerCase();
+      const bl = b.toLowerCase();
+      const aNum = Number(al);
+      const bNum = Number(bl);
+      if (Number.isFinite(aNum) && Number.isFinite(bNum)) return aNum - bNum;
+      return al.localeCompare(bl);
+    });
+    return {
+      options: entries.map(([, text]) => text),
+      keys: entries.map(([k]) => k.toLowerCase()),
+    };
+  }
+  return { options: [], keys: [] };
+}
+
 function resolveAnswer(
   raw: RawQuestion,
   options: string[],
+  keys: string[] = [],
 ): { index: number; found: boolean } {
   const candidate =
     raw.correctIndex ?? raw.correct ?? raw.answerIndex ?? raw.answer ?? raw.correctAnswer ?? raw.key;
   if (typeof candidate === 'number' && Number.isFinite(candidate)) {
     const index = Math.trunc(candidate);
-    // The reference quiz files use 0-based indexes. A 1-based value that is
-    // out of range is converted, while 1 with four options is treated as index 1.
     if (index >= 0 && index < options.length) return { index, found: true };
     if (index >= 1 && index <= options.length) return { index: index - 1, found: true };
   }
   if (typeof candidate === 'string') {
     const trimmed = candidate.trim();
+    const keyIdx = keys.indexOf(trimmed.toLowerCase());
+    if (keyIdx >= 0) return { index: keyIdx, found: true };
     if (LABEL_RE.test(trimmed)) return { index: letterIndex(trimmed), found: true };
+    if (/^[1-8]$/.test(trimmed)) return { index: Number(trimmed) - 1, found: true };
     const byText = options.findIndex(
       (option) => option.toLowerCase() === trimmed.toLowerCase(),
     );
@@ -70,15 +126,9 @@ function firstNonEmptyString(...values: unknown[]): string {
 
 function rawQuestionToParsed(raw: RawQuestion, number: number): ParsedQuizQuestion | null {
   const stem = String(raw.stem ?? raw.question ?? raw.text ?? raw.title ?? '').trim();
-  const rawOptions = Array.isArray(raw.options)
-    ? raw.options
-    : Array.isArray(raw.choices)
-      ? raw.choices
-      : Array.isArray(raw.answers)
-        ? raw.answers
-        : [];
-  let options = rawOptions.map(optionText).filter(Boolean);
-  let answer = resolveAnswer(raw, options);
+  const extracted = extractOptionsWithKeys(raw);
+  let options = extracted.options;
+  let answer = resolveAnswer(raw, options, extracted.keys);
   let fromInline = false;
   if (options.length < 2 && stem) {
     const inline = splitInlineOptionsInStem(stem);
@@ -92,9 +142,17 @@ function rawQuestionToParsed(raw: RawQuestion, number: number): ParsedQuizQuesti
   options = options.slice(0, 8);
   if (!stem || options.length < 2) return null;
   const correctIndex = Math.min(Math.max(0, answer.index), options.length - 1);
+  const topic = firstNonEmptyString(raw.topic, raw.subject, raw.category, raw.type).slice(0, 300);
+  const questionImage = normalizeEmbeddedImage(
+    raw.q_img ?? raw.questionImage ?? raw.question_image ?? raw.qImg ?? raw.image,
+  );
+  const solutionImage = normalizeEmbeddedImage(
+    raw.a_img ?? raw.solutionImage ?? raw.answer_image ?? raw.ans_img ?? raw.aImg ?? raw.solution_image,
+  );
   return {
     stem: fromInline ? inlineStem(stem, options) : stem,
     passage: String(raw.passage ?? raw.direction ?? raw.instructions ?? '').trim(),
+    ...(topic ? { topic } : {}),
     options,
     correctIndex,
     explanation: firstNonEmptyString(
@@ -105,7 +163,9 @@ function rawQuestionToParsed(raw: RawQuestion, number: number): ParsedQuizQuesti
       raw.analysis,
       raw.pyqAnswer,
     ),
-    page: Math.max(1, Number(raw.page ?? number) || number),
+    page: Math.max(1, Number(raw.page ?? raw.id ?? number) || number),
+    ...(questionImage ? { questionImage } : {}),
+    ...(solutionImage ? { solutionImage } : {}),
   };
 }
 
@@ -181,6 +241,121 @@ function htmlToText(html: string): string {
     .trim();
 }
 
+/**
+ * Extracts structured question cards from plain HTML DOM containers when no `QUESTIONS`
+ * JS array or JSON `<script>` is present, preserving embedded `<img>` tags in question/solution blocks.
+ */
+function parseHtmlDomCards(html: string): RawQuestion[] {
+  if (typeof DOMParser === 'undefined') {
+    return parseHtmlCardRegexFallback(html);
+  }
+  try {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const cards = Array.from(
+      doc.querySelectorAll('.question-card, .question-box, .mcq-card, .mcq, [data-question], article.question'),
+    );
+    if (!cards.length) return parseHtmlCardRegexFallback(html);
+    const out: RawQuestion[] = [];
+    for (const card of cards) {
+      const text = card.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+      if (!text) continue;
+      const solEl = card.querySelector('.solution, .answer-explanation, .explanation, [data-solution]');
+      const solText = solEl?.textContent?.trim() ?? '';
+      const solImg = normalizeEmbeddedImage(solEl?.querySelector('img')?.getAttribute('src') ?? '');
+      const qImgs = Array.from(card.querySelectorAll('img'))
+        .filter((img) => !solEl || !solEl.contains(img))
+        .map((img) => normalizeEmbeddedImage(img.getAttribute('src') ?? ''))
+        .filter((x): x is string => !!x);
+
+      const optionEls = Array.from(card.querySelectorAll('.option, .choice, li'));
+      let options = optionEls
+        .map((el) => el.textContent?.replace(/^\s*(?:\([a-hA-H1-8]\)|[a-hA-H1-8][.)])\s*/, '').trim() ?? '')
+        .filter(Boolean);
+
+      const stemEl = card.querySelector('.question-text, .question-stem, .stem, h2, h3, p');
+      let stem = stemEl?.textContent?.replace(/^\s*(?:Q(?:uestion)?\s*[.:]?\s*)?\d{1,4}[.)]\s*/i, '').trim() ?? '';
+
+      if (options.length < 2) {
+        const plain = parseTextQuestions(htmlToText(card.innerHTML));
+        if (plain.length) {
+          out.push({
+            ...plain[0],
+            ...(qImgs[0] ? { questionImage: qImgs[0] } : {}),
+            ...(solImg ? { solutionImage: solImg } : {}),
+            ...(solText && !plain[0].explanation ? { explanation: solText } : {}),
+          });
+        }
+        continue;
+      }
+
+      const ansMatch = (card.getAttribute('data-answer') ?? card.textContent ?? '').match(
+        /(?:answer|ans|correct)\s*[:.\-–]?\s*\(?([A-Ha-h1-8])\)?/i,
+      );
+      out.push({
+        question: stem || text,
+        options,
+        answer: ansMatch ? ansMatch[1] : 0,
+        explanation: solText,
+        ...(qImgs[0] ? { questionImage: qImgs[0] } : {}),
+        ...(solImg ? { solutionImage: solImg } : {}),
+      });
+    }
+    return out;
+  } catch {
+    return parseHtmlCardRegexFallback(html);
+  }
+}
+
+function parseHtmlCardRegexFallback(html: string): RawQuestion[] {
+  const openTagRe =
+    /<(div|article|section)\b([^>]*\bclass=["'][^"']*(?:question-card|mcq-card|question-box|mcq)[^"']*["'][^>]*)>/gi;
+  const out: RawQuestion[] = [];
+  for (const open of html.matchAll(openTagRe)) {
+    const tag = open[1].toLowerCase();
+    const attrs = open[2];
+    const start = open.index! + open[0].length;
+    const tagTokenRe = new RegExp(`<(/?)${tag}\\b[^>]*>`, 'gi');
+    tagTokenRe.lastIndex = start;
+    let depth = 1;
+    let end = html.length;
+    let tok: RegExpExecArray | null;
+    while ((tok = tagTokenRe.exec(html)) !== null) {
+      if (tok[1] === '/') {
+        if (--depth === 0) {
+          end = tok.index;
+          break;
+        }
+      } else {
+        depth++;
+      }
+    }
+    const inner = html.slice(start, end);
+    const dataAnswer = attrs.match(/\bdata-answer=["']([^"']+)["']/i)?.[1];
+    const solMatch = inner.match(
+      /<div[^>]*class=["'][^"']*(?:solution|answer-explanation|explanation)[^"']*["'][^>]*>([\s\S]*?)<\/div>/i,
+    );
+    const solHtml = solMatch?.[1] ?? '';
+    const solImg = normalizeEmbeddedImage(
+      solHtml.match(/<img[^>]*src=["']([^"']+)["'][^>]*>/i)?.[1] ?? '',
+    );
+    const bodyWithoutSol = solMatch ? inner.replace(solMatch[0], '') : inner;
+    const qImg = normalizeEmbeddedImage(
+      bodyWithoutSol.match(/<img[^>]*src=["']([^"']+)["'][^>]*>/i)?.[1] ?? '',
+    );
+    const parsed = parseTextQuestions(htmlToText(bodyWithoutSol));
+    if (parsed.length) {
+      out.push({
+        ...parsed[0],
+        ...(dataAnswer && !parsed[0].answer ? { answer: dataAnswer } : {}),
+        ...(solHtml && !parsed[0].explanation ? { explanation: htmlToText(solHtml) } : {}),
+        ...(qImg ? { questionImage: qImg } : {}),
+        ...(solImg ? { solutionImage: solImg } : {}),
+      });
+    }
+  }
+  return out;
+}
+
 function parseJsonQuestions(value: unknown): { raw: RawQuestion[]; name?: string } | null {
   if (Array.isArray(value)) return { raw: value.filter((x) => x && typeof x === 'object') };
   if (!value || typeof value !== 'object') return null;
@@ -204,7 +379,7 @@ function parseHtml(text: string): RawQuestion[] {
         const parsed = parseJsonQuestions(JSON.parse(array));
         if (parsed?.raw.length) return parsed.raw;
       } catch {
-        /* Fall through to the visible HTML text. */
+        /* Fall through to embedded JSON / DOM cards / visible HTML text. */
       }
     }
   }
@@ -218,6 +393,8 @@ function parseHtml(text: string): RawQuestion[] {
       /* Ignore unrelated JSON blocks. */
     }
   }
+  const domCards = parseHtmlDomCards(text);
+  if (domCards.length) return domCards;
   return parseTextQuestions(htmlToText(text));
 }
 
@@ -305,33 +482,45 @@ function parseTextQuestions(raw: string): RawQuestion[] {
   return questions;
 }
 
-function fromRaw(raw: RawQuestion[]): ParsedQuizQuestion[] {
+function fromRaw(raw: RawQuestion[]): { questions: ParsedQuizQuestion[]; truncated: boolean } {
   const questions: ParsedQuizQuestion[] = [];
-  for (let i = 0; i < raw.length && questions.length < MAX_QUESTIONS; i++) {
+  let truncated = false;
+  for (let i = 0; i < raw.length; i++) {
+    if (questions.length >= MAX_QUESTIONS) {
+      truncated = true;
+      break;
+    }
     const parsed = rawQuestionToParsed(raw[i], i + 1);
     if (parsed) questions.push(parsed);
   }
-  return questions;
+  return { questions, truncated };
 }
 
 /**
  * Detects and extracts quiz questions from JSON, HTML, Markdown or plain text.
- * The reference Monty quiz exports embed a `const QUESTIONS = [...]` array, but the
- * visible text fallback keeps hand-written exports working too.
+ * Supports Parmar SSC / Monty HTML exports (`const QUESTIONS = [...]` with object or array options
+ * and `q_img`/`a_img`/`topic`/`solution`), plain HTML DOM cards with `<img>`, Markdown, and text.
  */
 export function parseQuizContent(fileName: string, text: string): ParsedQuiz {
   const name = fileName.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || 'Imported quiz';
   const warnings: string[] = [];
   let questions: ParsedQuizQuestion[] = [];
-  const looksHtml = /<html|<body|<script|<\?xml|<!doctype/i.test(text);
+  let truncated = false;
+  const looksHtml = /<html|<body|<script|<\?xml|<!doctype|<div|<article|<p/i.test(text);
   const trimmed = text.trim();
 
   if (looksHtml) {
-    questions = fromRaw(parseHtml(text));
+    const res = fromRaw(parseHtml(text));
+    questions = res.questions;
+    truncated = res.truncated;
   } else if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
     try {
       const parsed = parseJsonQuestions(JSON.parse(trimmed));
-      if (parsed) questions = fromRaw(parsed.raw);
+      if (parsed) {
+        const res = fromRaw(parsed.raw);
+        questions = res.questions;
+        truncated = res.truncated;
+      }
     } catch (error) {
       warnings.push(
         `The JSON could not be read (${error instanceof Error ? error.message : 'invalid JSON'}). Trying plain text instead.`,
@@ -339,19 +528,21 @@ export function parseQuizContent(fileName: string, text: string): ParsedQuiz {
     }
   }
   if (!questions.length) {
-    // Markdown and plain text use the same syntax.
-    questions = fromRaw(parseTextQuestions(text));
+    const res = fromRaw(parseTextQuestions(text));
+    questions = res.questions;
+    truncated = res.truncated;
   }
   if (!questions.length && looksHtml) {
-    const parsed = fromRaw(parseTextQuestions(htmlToText(text)));
-    questions = parsed;
+    const res = fromRaw(parseTextQuestions(htmlToText(text)));
+    questions = res.questions;
+    truncated = res.truncated;
   }
   if (!questions.length) {
     throw new Error(
       'No quiz questions were found. Supported formats: JSON, Markdown, HTML exports and numbered text with a), b), c), d) options.',
     );
   }
-  if (questions.length > MAX_QUESTIONS)
+  if (truncated)
     warnings.push(`Only the first ${MAX_QUESTIONS} questions were imported.`);
-  return { name, questions: questions.slice(0, MAX_QUESTIONS), warnings };
+  return { name, questions, warnings };
 }

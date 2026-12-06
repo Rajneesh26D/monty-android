@@ -13,21 +13,29 @@ export async function generalAI(
   geminiKey?: string,
 ) {
   const deadline = Date.now() + 150000;
-  const bytes = new TextEncoder().encode(JSON.stringify(input)),
+  const { skipCloudProviders, ...cacheInput } = input;
+  const skip = new Set(skipCloudProviders ?? []);
+  const bytes = new TextEncoder().encode(JSON.stringify(cacheInput)),
     hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)))
       .map((n) => n.toString(16).padStart(2, '0'))
       .join('');
   const path = 'owner/general/v2-' + hash + '.json',
     cached = await bucket.get(path);
-  if (cached) return cached.json();
+  if (cached) {
+    const data = (await cached.json()) as GeneralOutput;
+    return skip.size ? { ...data, failedCloudProviders: [...skip] } : data;
+  }
+  const failedCloudProviders: ('gemini' | 'inferx' | 'openrouter')[] = [];
   const save = async (result: GeneralOutput, provider: string, model: string) => {
     const tagged: GeneralOutput = { ...result, provider, model };
     await bucket.put(path, JSON.stringify(tagged), {
       httpMetadata: { contentType: 'application/json' },
     });
-    return tagged;
+    return failedCloudProviders.length
+      ? { ...tagged, failedCloudProviders: [...failedCloudProviders] }
+      : tagged;
   };
-  if (geminiKey) {
+  if (geminiKey && !skip.has('gemini')) {
     try {
       const result = validateGeneral(
         await geminiJSON(generalPrompt, { area: input.area }, geminiKey, fetcher, 65000, input.pages),
@@ -36,9 +44,10 @@ export async function generalAI(
       return await save(result, 'Gemini', 'gemini-flash-latest');
     } catch (error) {
       logProviderFailure('Gemini Flash', error);
+      failedCloudProviders.push('gemini');
     }
   }
-  if (inferxKey && !input.pages.some((p) => p.image)) {
+  if (inferxKey && !skip.has('inferx') && !input.pages.some((p) => p.image)) {
     try {
       const result = validateGeneral(
         await inferxJSON(generalPrompt, input, inferxKey, fetcher, 40000),
@@ -46,14 +55,21 @@ export async function generalAI(
       );
       return await save(result, 'InferX', 'deepseek-v4.1-flash-1017-basic');
     } catch (e) {
-      if (!key) throw e;
+      failedCloudProviders.push('inferx');
+      if (!key || skip.has('openrouter')) {
+        if (e instanceof APIError) e.failedCloudProviders = [...failedCloudProviders];
+        throw e;
+      }
     }
   }
-  if (!key)
-    throw new APIError(
+  if (!key || skip.has('openrouter')) {
+    const err = new APIError(
       503,
       'Study extraction could not finish. Your PDF and completed pages are saved.',
     );
+    err.failedCloudProviders = [...failedCloudProviders];
+    throw err;
+  }
   const catalog = await freeModels(fetcher),
     vision = input.pages.some((p) => p.image);
   const ranked = [
@@ -124,14 +140,21 @@ export async function generalAI(
       );
       return await save(result, 'OpenRouter', m.id);
     } catch (e) {
-      if (e instanceof APIError) throw e;
+      if (e instanceof APIError) {
+        if (e.status === 401 || e.status === 429) failedCloudProviders.push('openrouter');
+        e.failedCloudProviders = [...new Set([...failedCloudProviders])];
+        throw e;
+      }
     }
   }
-  throw new APIError(
+  failedCloudProviders.push('openrouter');
+  const err = new APIError(
     rate ? 429 : 503,
     rate
       ? 'Study-card extraction did not finish. OpenRouter reported rate limits; your PDF and completed pages are saved.'
       : 'Free models could not return valid source-based content. Your PDF and completed pages are saved; retry missing pages.',
     rate ? 60 : undefined,
   );
+  err.failedCloudProviders = [...new Set(failedCloudProviders)];
+  throw err;
 }

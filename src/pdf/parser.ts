@@ -1,6 +1,29 @@
 import { type Entry } from '../../shared/types';
+import type { PdfRegion } from '../../shared/monty';
 import { blankEntry, sourceExplanations } from '../core/vocabulary';
 export const PARSER_VERSION = 3;
+
+export function computeNormalizedRegion(
+  page: Pick<PageData, 'number' | 'width' | 'height'>,
+  items: TextItem[],
+  padPx = 8,
+): PdfRegion | undefined {
+  const valid = items.filter((i) => i.text.trim());
+  if (!valid.length || page.width <= 0 || page.height <= 0) return undefined;
+  const minX = Math.max(0, Math.min(...valid.map((i) => i.x)) - padPx);
+  const minY = Math.max(0, Math.min(...valid.map((i) => i.y - (i.height || 10))) - padPx);
+  const maxX = Math.min(page.width, Math.max(...valid.map((i) => i.x + i.width)) + padPx);
+  const maxY = Math.min(
+    page.height,
+    Math.max(...valid.map((i) => i.y + (i.height || 10) * 0.35)) + padPx,
+  );
+  const l = Math.min(1, Math.max(0, Number((minX / page.width).toFixed(4))));
+  const t = Math.min(1, Math.max(0, Number((minY / page.height).toFixed(4))));
+  const r = Math.min(1, Math.max(0, Number((maxX / page.width).toFixed(4))));
+  const b = Math.min(1, Math.max(0, Number((maxY / page.height).toFixed(4))));
+  if (r <= l + 0.01 || b <= t + 0.01) return undefined;
+  return { page: page.number, bounds: [l, t, r, b] };
+}
 export interface TextItem {
   text: string;
   x: number;
@@ -96,15 +119,17 @@ const relations = (s: string) =>
     .map((t) => tidy(t).replace(/\.$/, ''))
     .filter(Boolean)
     .map((term) => ({ term, explanation: '' }));
-function parseSlide(page: PageData, documentId: string): Entry[] {
-  const lines = linesOf(page.items);
+function parseSlide(page: PageData, documentId: string, captureRegions = false): Entry[] {
+  const lines = positionedLines(page.items);
   // Multi-entry layouts must go through discovery rather than silently losing later words.
-  if (lines.filter((line) => head.test(line) && !label.test(line)).length !== 1) return [];
+  if (lines.filter((line) => head.test(line.text) && !label.test(line.text)).length !== 1) return [];
   let current: Entry | undefined,
     field: 'meaning' | 'mnemonic' | 'synonyms' | 'antonyms' | 'example' | undefined;
   const values: Record<string, string> = {};
+  const questionItems: TextItem[] = [];
+  const answerItems: TextItem[] = [];
   for (const line of lines) {
-    const l = line.match(label);
+    const l = line.text.match(label);
     if (l) {
       const tag = l[1].toLowerCase();
       field = /^(mn|mem|root)/.test(tag)
@@ -115,16 +140,22 @@ function parseSlide(page: PageData, documentId: string): Entry[] {
             ? 'antonyms'
             : 'example';
       values[field] = (values[field] || '') + ' ' + l[2];
+      answerItems.push(...line.items);
       continue;
     }
-    const h = line.match(head);
+    const h = line.text.match(head);
     if (h && !current) {
       current = blankEntry(h[1].replace(/`/g, '').trim());
       field = 'meaning';
       values.meaning = h[2];
+      questionItems.push(...line.items);
+      answerItems.push(...line.items);
       continue;
     }
-    if (field) values[field] = (values[field] || '') + ' ' + line;
+    if (field) {
+      values[field] = (values[field] || '') + ' ' + line.text;
+      answerItems.push(...line.items);
+    }
   }
   if (!current) return [];
   Object.assign(current, splitMeaning(tidy(values.meaning || '')));
@@ -133,6 +164,12 @@ function parseSlide(page: PageData, documentId: string): Entry[] {
   current.synonyms = relations(values.synonyms || '');
   current.antonyms = relations(values.antonyms || '');
   current.sources = [{ documentId, page: page.number }];
+  if (captureRegions) {
+    current.sourceRegion =
+      computeNormalizedRegion(page, questionItems) ?? computeNormalizedRegion(page, page.items);
+    current.answerRegion =
+      computeNormalizedRegion(page, answerItems) ?? current.sourceRegion;
+  }
   for (const k of [
     'meaningEn',
     'meaningHi',
@@ -144,7 +181,7 @@ function parseSlide(page: PageData, documentId: string): Entry[] {
     if (current[k].length) current.origins[k] = 'pdf';
   return [sourceExplanations(current)];
 }
-function parseConcise(page: PageData, documentId: string): Entry[] {
+function parseConcise(page: PageData, documentId: string, captureRegions = false): Entry[] {
   if (page.width > page.height) return [];
   const result: Entry[] = [];
   for (const col of [0, 1]) {
@@ -173,6 +210,10 @@ function parseConcise(page: PageData, documentId: string): Entry[] {
       Object.assign(entry, splitMeaning(meaning));
       entry.sources = [{ documentId, page: page.number }];
       entry.origins = { meaningEn: 'pdf', meaningHi: 'pdf' };
+      if (captureRegions) {
+        entry.sourceRegion = computeNormalizedRegion(page, [h, ...body]);
+        entry.answerRegion = computeNormalizedRegion(page, body) ?? entry.sourceRegion;
+      }
       result.push(entry);
     }
   }
@@ -181,12 +222,14 @@ function parseConcise(page: PageData, documentId: string): Entry[] {
 export function parsePages(
   pages: PageData[],
   documentId: string,
+  options?: { captureRegions?: boolean },
 ): { entries: Entry[]; unknownPages: number[] } {
+  const captureRegions = !!options?.captureRegions;
   const entries: Entry[] = [],
     unknownPages: number[] = [];
   for (const page of pages) {
-    const found = parseConcise(page, documentId);
-    const parsed = found.length ? found : parseSlide(page, documentId);
+    const found = parseConcise(page, documentId, captureRegions);
+    const parsed = found.length ? found : parseSlide(page, documentId, captureRegions);
     if (parsed.length) entries.push(...parsed);
     else if (page.text.replace(/\s/g, '').length > 20 || page.hasVisualContent)
       unknownPages.push(page.number);

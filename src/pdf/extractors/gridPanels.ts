@@ -2,7 +2,11 @@ import { z } from 'zod';
 import type { Area, Bank, MCQ, PdfRegion, StudyItem } from '../../../shared/monty';
 import type { Progress } from '../../services/importer';
 import { extractGeneral, runCustomJsonAi } from '../../services/api';
-import { AggregateAgentError } from '../../services/aiOrchestrator';
+import {
+  AggregateAgentError,
+  createAiSessionTracker,
+  type AiSessionTracker,
+} from '../../services/aiOrchestrator';
 import { canUseConnectedCloudAi } from '../../services/cloud';
 import type { GeneralOutput } from '../../../shared/general';
 import { linesOf, type PageData } from '../parser';
@@ -213,8 +217,12 @@ function deriveSolutionSubRegion(
   return panel;
 }
 
-function localFallbackPanelItem(panel: PanelSlice, bankId: string): { study?: StudyItem; mcq?: MCQ } {
-  const qMatch = panel.text.match(/(?:^|\n)\s*Q\.?\s*(\d{1,4})\b/i);
+function localFallbackPanelItem(
+  panel: PanelSlice,
+  bankId: string,
+  captureVisualCrops = true,
+): { study?: StudyItem; mcq?: MCQ } {
+  const qMatch = panel.text.match(/(?:^|\n)\s*Q(?:uestion)?\.?\s*(\d{1,4})\b/i);
   const choiceMatches = [
     ...panel.text.matchAll(/(?:^|\n)\s*(?:\(([a-hA-H1-8])\)|([a-hA-H1-8])[.)])\s+([^\n]+)/g),
   ];
@@ -225,15 +233,37 @@ function localFallbackPanelItem(panel: PanelSlice, bankId: string): { study?: St
     );
     if (split.options.length >= 2) {
       const number = qMatch ? Number(qMatch[1]) : panel.index;
-      const stemPart = panel.text
-        .slice(0, choiceMatches[0].index)
-        .replace(/Q\.?\s*\d{1,4}/i, '')
+      const firstChoiceIdx = choiceMatches[0].index ?? 0;
+      const lastChoice = choiceMatches[choiceMatches.length - 1];
+      const afterChoices = panel.text
+        .slice((lastChoice.index ?? 0) + lastChoice[0].length)
         .trim();
+      const stemPart = panel.text
+        .slice(0, firstChoiceIdx)
+        .replace(/Q(?:uestion)?\.?\s*\d{1,4}[.)]?/i, '')
+        .trim();
+      const ansMatch = afterChoices.match(
+        /(?:^|\n)\s*(?:correct\s*)?(?:ans(?:wer)?|key)\s*[:.\-–]?\s*\(?([a-hA-H1-8])\)?(?:\s|$)/i,
+      );
+      const solMatch = afterChoices.match(
+        /(?:^|\n)\s*(?:worked\s+)?(?:sol(?:ution)?|exp(?:lanation)?)\s*[:.\-–]\s*([\s\S]+)$/i,
+      );
       const options = split.options.slice(0, 8).map((text, idx) => ({
         id: String(idx),
         label: String.fromCharCode(65 + idx),
         text: text.trim(),
       }));
+      let answerIdx = 0;
+      let answerVerified = false;
+      if (ansMatch) {
+        const rawAns = ansMatch[1].toUpperCase();
+        const parsedIdx = /^[1-8]$/.test(rawAns) ? Number(rawAns) - 1 : rawAns.charCodeAt(0) - 65;
+        if (parsedIdx >= 0 && parsedIdx < options.length) {
+          answerIdx = parsedIdx;
+          answerVerified = true;
+        }
+      }
+      const solText = solMatch ? solMatch[1].trim() : '';
       return {
         mcq: {
           id: `${bankId}-q${panel.index}`,
@@ -242,16 +272,21 @@ function localFallbackPanelItem(panel: PanelSlice, bankId: string): { study?: St
           meaningHi: '',
           passage: '',
           options,
-          answerId: '0',
+          answerId: String(answerIdx),
           page: panel.page,
           pages: [panel.page],
           origin: 'pdf',
           answerOrigin: 'pdf',
-          answerVerified: false,
+          answerVerified,
           evidence: stemPart.slice(0, 120) || `Panel ${panel.index}`,
-          explanation: '',
-          questionRegion: panel.region,
-          solutionRegion: panel.region,
+          explanation: answerVerified ? solText : '',
+          ...(answerVerified && solText ? { sourceSolution: { text: solText, pages: [panel.page] } } : {}),
+          ...(captureVisualCrops
+            ? {
+                questionRegion: panel.region,
+                solutionRegion: panel.region,
+              }
+            : {}),
         },
       };
     }
@@ -270,7 +305,7 @@ function localFallbackPanelItem(panel: PanelSlice, bankId: string): { study?: St
       text: body,
       hindi: '',
       page: panel.page,
-      visualRegion: panel.region,
+      ...(captureVisualCrops ? { visualRegion: panel.region } : {}),
       panelIndex: panel.index,
     },
   };
@@ -382,8 +417,9 @@ async function extractPanelsViaCloud(options: {
   area: Area;
   customPrompt?: string;
   signal?: AbortSignal;
+  sessionTracker?: AiSessionTracker;
 }): Promise<z.infer<typeof panelAiResponseSchema>> {
-  const { batch, panelPages, area, customPrompt, signal } = options;
+  const { batch, panelPages, area, customPrompt, signal, sessionTracker } = options;
   const pages = cloudPanelPages(batch, panelPages, customPrompt);
   const panels: z.infer<typeof panelAiResponseSchema>['panels'] = [];
   for (let i = 0; i < pages.length; i += CLOUD_PANEL_BATCH) {
@@ -396,6 +432,7 @@ async function extractPanelsViaCloud(options: {
         pages: pages.slice(i, i + CLOUD_PANEL_BATCH),
       },
       signal,
+      sessionTracker,
     );
     panels.push(...mapCloudOutputToPanels(output, batch.slice(i, i + CLOUD_PANEL_BATCH)));
   }
@@ -417,7 +454,9 @@ export async function runGridPanelsExtractor(options: {
   progress: Progress;
   customPrompt?: string;
   captureVisualCrops?: boolean;
+  offlineOnly?: boolean;
   signal?: AbortSignal;
+  sessionTracker?: AiSessionTracker;
 }): Promise<Bank> {
   const {
     pages,
@@ -430,13 +469,33 @@ export async function runGridPanelsExtractor(options: {
     progress,
     customPrompt,
     captureVisualCrops = true,
+    offlineOnly = false,
     signal,
+    sessionTracker,
   } = options;
+  const session = sessionTracker ?? createAiSessionTracker();
 
   const panels = sliceGridPanels(pages, cols, rows);
   const study: StudyItem[] = [];
   const questions: MCQ[] = [];
   const warnings: string[] = [];
+
+  if (offlineOnly) {
+    for (const panel of panels) {
+      if (signal?.aborted) throw new Error('Import paused. Completed panels are saved.');
+      const fallback = localFallbackPanelItem(panel, bankId, captureVisualCrops);
+      if (fallback.study) study.push(fallback.study);
+      if (fallback.mcq) questions.push(fallback.mcq);
+    }
+    return {
+      version: 1,
+      id: bankId,
+      kind: area === 'maths' ? 'maths' : 'general',
+      study,
+      questions,
+      warnings,
+    };
+  }
 
   const systemPrompt = `You extract individual slide panels cropped from a ${cols}x${rows} lecture/practice PDF (${area}).
 Each image + text represents ONE standalone rectangular slide box (numbered panelIndex).
@@ -495,6 +554,7 @@ Return strict JSON: {"panels":[{"panelIndex":1,"kind":"study","title":"...","sum
             pages: panelPages,
             maxTokens: 10000,
             signal,
+            sessionTracker: session,
             validate: (raw) => panelAiResponseSchema.parse(raw),
           });
           parsedBatch = aiRes.result;
@@ -517,6 +577,7 @@ Return strict JSON: {"panels":[{"panelIndex":1,"kind":"study","title":"...","sum
               area,
               customPrompt,
               signal,
+              sessionTracker: session,
             });
             cloudPanelsOnly = true;
             batchSize = CLOUD_PANEL_BATCH;
@@ -528,7 +589,7 @@ Return strict JSON: {"panels":[{"panelIndex":1,"kind":"study","title":"...","sum
               `Slides ${batch[0].index}–${batch.at(-1)!.index}: cloud AI failed (${cloudError instanceof Error ? cloudError.message : 'AI unavailable'}).`,
             );
           }
-        } else if (cloudPanelsOnly) {
+        } else if (cloudPanelsOnly || session.localAgentsExhausted) {
           aiExhausted = true;
           warnings.push(
             `Slides ${batch[0].index}–${batch.at(-1)!.index}: connect this phone or add an AI key to extract slides.`,
@@ -546,7 +607,7 @@ Return strict JSON: {"panels":[{"panelIndex":1,"kind":"study","title":"...","sum
     for (const panel of batch) {
       const aiItem = parsedBatch?.panels.find((p) => p.panelIndex === panel.index);
       if (!aiItem) {
-        const fallback = localFallbackPanelItem(panel, bankId);
+        const fallback = localFallbackPanelItem(panel, bankId, captureVisualCrops);
         if (fallback.study) study.push(fallback.study);
         if (fallback.mcq) questions.push(fallback.mcq);
         continue;
@@ -555,7 +616,7 @@ Return strict JSON: {"panels":[{"panelIndex":1,"kind":"study","title":"...","sum
         // Models occasionally skip a panel that still has readable text. Keep that
         // content instead of silently dropping a slide from the deck.
         if (panel.text.trim()) {
-          const fallback = localFallbackPanelItem(panel, bankId);
+          const fallback = localFallbackPanelItem(panel, bankId, captureVisualCrops);
           if (fallback.study) study.push(fallback.study);
           if (fallback.mcq) questions.push(fallback.mcq);
         }

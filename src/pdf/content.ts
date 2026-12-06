@@ -1,6 +1,6 @@
 import type { PageData, TextItem } from './parser';
-import { linesOf } from './parser';
-import type { Bank, MCQ, StudyItem } from '../../shared/monty';
+import { computeNormalizedRegion, linesOf, positionedLines } from './parser';
+import type { Bank, MCQ, PdfRegion, StudyItem } from '../../shared/monty';
 const clean = (s: string) => s.replace(/\s+/g, ' ').trim();
 export const MATH_LAYOUT_VERSION = 5;
 
@@ -201,8 +201,16 @@ export class MathsParser {
     private readonly layout: (items: TextItem[]) => TextItem[] = mathItems,
     private readonly structureVersion = MATH_LAYOUT_VERSION,
   ) {}
-  private rows: { number: number; lines: string[]; page: number; pages: number[] }[] = [];
+  private rows: {
+    number: number;
+    lines: string[];
+    page: number;
+    pages: number[];
+    items: TextItem[];
+    pageMeta: Pick<PageData, 'number' | 'width' | 'height'>;
+  }[] = [];
   private keys = new Map<number, string>();
+  private keyRegions = new Map<number, PdfRegion>();
   private partKeys = new Map<number, Map<string, string>>();
   private problems: string[] = [];
   add(page: PageData) {
@@ -261,11 +269,19 @@ export class MathsParser {
           if (this.keys.has(num) && this.keys.get(num) !== answer)
             this.problems.push(`Conflicting answer for question ${num}.`);
           this.keys.set(num, answer);
+          const reg = computeNormalizedRegion(page, [n, candidates[0]]);
+          if (reg) this.keyRegions.set(num, reg);
         }
       }
-      for (const line of linesOf(data)) {
-        for (const m of line.matchAll(/(?:^|\s)(\d{1,4})[.)]\s*([A-H])(?=\s|$)/g))
-          if (!this.keys.has(Number(m[1]))) this.keys.set(Number(m[1]), m[2]);
+      for (const positioned of positionedLines(data)) {
+        for (const m of positioned.text.matchAll(/(?:^|\s)(\d{1,4})[.)]\s*([A-H])(?=\s|$)/g)) {
+          const num = Number(m[1]);
+          if (!this.keys.has(num)) this.keys.set(num, m[2]);
+          if (!this.keyRegions.has(num)) {
+            const reg = computeNormalizedRegion(page, positioned.items);
+            if (reg) this.keyRegions.set(num, reg);
+          }
+        }
       }
     }
     // Footer depth varies by book. Locate contact/footer baselines rather than
@@ -298,7 +314,8 @@ export class MathsParser {
         ? [items.filter((i) => i.x < gutter), items.filter((i) => i.x >= gutter)]
         : [items];
     for (const col of columns)
-      for (const line of linesOf(col)) {
+      for (const positioned of positionedLines(col)) {
+        const line = positioned.text;
         // Some PDFs place the first word directly against "100.".
         const head = line.match(
           this.structureVersion < 3
@@ -316,9 +333,12 @@ export class MathsParser {
             lines: head[2] || head[3] ? [head[2] || head[3]] : [],
             page: page.number,
             pages: [page.number],
+            items: [...positioned.items],
+            pageMeta: { number: page.number, width: page.width, height: page.height },
           });
         else if (last) {
           last.lines.push(line);
+          if (last.page === page.number) last.items.push(...positioned.items);
           if (!last.pages.includes(page.number)) last.pages.push(page.number);
         }
       }
@@ -385,6 +405,8 @@ export class MathsParser {
         );
         continue;
       }
+      const questionRegion = computeNormalizedRegion(row.pageMeta, row.items);
+      const solutionRegion = this.keyRegions.get(row.number) ?? questionRegion;
       questions.push({
         id: `${id}-q${row.number}${row.part ? '-' + row.part : ''}`,
         ...(row.part ? { sourcePart: row.part } : {}),
@@ -401,6 +423,8 @@ export class MathsParser {
         answerVerified: true,
         evidence: 'Answer key from the original PDF',
         explanation: '',
+        ...(questionRegion ? { questionRegion } : {}),
+        ...(solutionRegion ? { solutionRegion } : {}),
       });
     }
     const missing = [...this.keys.keys()].filter((n) => !this.rows.some((r) => r.number === n));
@@ -462,12 +486,18 @@ export class IdiomsParser {
         const body = clean(linesOf(meanings.filter((i) => i.y >= top && i.y < bottom)).join(' '));
         if (!phrase) continue;
         const hi = body.match(/^\((.*?)\)\s*(.*)$/);
-        const e: StudyItem = {
+        const titleItems = titles.filter((i) => i.y >= top && i.y < bottom);
+        const meaningItems = meanings.filter((i) => i.y >= top && i.y < bottom);
+        const visualRegion = computeNormalizedRegion(page, [...titleItems, ...meaningItems]);
+        const answerRegion = computeNormalizedRegion(page, meaningItems) ?? visualRegion;
+        const e: StudyItem & { answerRegion?: PdfRegion } = {
           id: `idiom-${page.number}-${col}-${n}`,
           title: phrase,
           text: hi?.[2] ?? body,
           hindi: hi?.[1] ?? '',
           page: page.number,
+          ...(visualRegion ? { visualRegion } : {}),
+          ...(answerRegion ? { answerRegion } : {}),
         };
         this.entries.push(e);
         if (col === 1) this.previousRight = e;
@@ -479,10 +509,14 @@ export class IdiomsParser {
     }
   }
   finish(id: string): Bank {
-    const study = this.entries.map((e, i) => ({ ...e, id: `${id}-i${i + 1}` }));
-    const questions = study.flatMap((e, i) => {
+    const study = this.entries.map((e, i) => {
+      const { answerRegion: _ar, ...cleanItem } = e as StudyItem & { answerRegion?: PdfRegion };
+      return { ...cleanItem, id: `${id}-i${i + 1}` };
+    });
+    const questions = this.entries.flatMap((e, i) => {
+      const itemId = `${id}-i${i + 1}`;
       const other = study.filter(
-        (x) => x.id !== e.id && clean(x.text).toLowerCase() !== clean(e.text).toLowerCase(),
+        (x) => x.id !== itemId && clean(x.text).toLowerCase() !== clean(e.text).toLowerCase(),
       );
       const seen = new Set<string>();
       const distractors = other
@@ -505,7 +539,7 @@ export class IdiomsParser {
       }));
       return [
         {
-          id: e.id,
+          id: itemId,
           number: i + 1,
           stem: `Choose the meaning of “${e.title}”.`,
           meaningHi: e.hindi,
@@ -519,6 +553,10 @@ export class IdiomsParser {
           answerVerified: true,
           evidence: e.text,
           explanation: e.text,
+          ...(e.visualRegion ? { questionRegion: e.visualRegion } : {}),
+          ...((e as { answerRegion?: PdfRegion }).answerRegion || e.visualRegion
+            ? { solutionRegion: (e as { answerRegion?: PdfRegion }).answerRegion ?? e.visualRegion }
+            : {}),
         },
       ];
     });

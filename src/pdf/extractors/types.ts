@@ -24,8 +24,13 @@ export const EXTRACTOR_LABELS: Record<ExtractorId, string> = {
   'ai-custom-plan': 'Custom AI Region & Prompt Plan',
 };
 
+export type ExtractionEngine = 'without-ai' | 'builtin-verify' | 'with-ai';
+export type AiExtractVariant = 'image' | 'text';
+
 export interface ExtractionOptions {
   mode: 'default' | 'custom';
+  engine?: ExtractionEngine;
+  aiVariant?: AiExtractVariant;
   customPrompt?: string;
   extractorOverride?: ExtractorId;
   captureVisualCrops?: boolean;

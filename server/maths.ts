@@ -42,19 +42,25 @@ export async function mathsAI(
       503,
       'Question recovery is not configured. Successfully extracted questions are saved.',
     );
+  const { skipCloudProviders, ...cacheInput } = input;
+  const skip = new Set(skipCloudProviders ?? []);
   const digest = await crypto.subtle.digest(
     'SHA-256',
-    new TextEncoder().encode(JSON.stringify(input)),
+    new TextEncoder().encode(JSON.stringify(cacheInput)),
   );
   const path =
     'owner/question-recovery/v2-' +
     Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('') +
     '.json';
   const cached = await bucket.get(path);
-  if (cached) return mathsOutputSchema.parse(await cached.json());
+  if (cached) {
+    const parsed = mathsOutputSchema.parse(await cached.json());
+    return skip.size ? { ...parsed, failedCloudProviders: [...skip] } : parsed;
+  }
   const deadline = Date.now() + 135000,
     collected = new Map<string, MathsOutput['questions'][number]>(),
-    diagnostics: Diagnostic[] = [];
+    diagnostics: Diagnostic[] = [],
+    failedCloudProviders: ('gemini' | 'inferx' | 'openrouter')[] = [];
   let unknownUnresolved: number[] = [];
   const remaining = () =>
     input.targets.filter(
@@ -86,7 +92,7 @@ export async function mathsAI(
       ],
     };
   };
-  if (geminiKey) {
+  if (geminiKey && !skip.has('gemini')) {
     const { pages, ...metadata } = input;
     try {
       accept(
@@ -96,11 +102,12 @@ export async function mathsAI(
       );
     } catch (error) {
       diagnostics.push(diagnostic('Gemini Flash', error));
+      failedCloudProviders.push('gemini');
     }
   }
   // A replacement glyph/watermark must never silently exclude the text provider.
   // Send readable text to InferX even when image fallback is also available.
-  if (!complete() && key && input.pages.some((p) => p.text.trim().length > 30)) {
+  if (!complete() && key && !skip.has('inferx') && input.pages.some((p) => p.text.trim().length > 30)) {
     const textInput = {
       ...scopeFor(),
       pages: input.pages.map(({ number, text }) => ({ number, text })),
@@ -113,9 +120,10 @@ export async function mathsAI(
       );
     } catch (e) {
       diagnostics.push(diagnostic('InferX DeepSeek', e));
+      failedCloudProviders.push('inferx');
     }
   }
-  if (!complete() && openrouterKey) {
+  if (!complete() && openrouterKey && !skip.has('openrouter')) {
     try {
       const catalog = await freeModels(fetcher),
         vision = input.pages.some((p) => p.image);
@@ -200,6 +208,10 @@ export async function mathsAI(
       }
     } catch (e) {
       diagnostics.push(diagnostic('OpenRouter catalog', e));
+      failedCloudProviders.push('openrouter');
+    }
+    if (!complete() && !failedCloudProviders.includes('openrouter')) {
+      failedCloudProviders.push('openrouter');
     }
   }
   const unresolved = input.targets.length ? remaining() : unknownUnresolved;
@@ -216,6 +228,9 @@ export async function mathsAI(
     unresolved,
     diagnostics,
     ...metadata,
+    ...(failedCloudProviders.length
+      ? { failedCloudProviders: [...new Set(failedCloudProviders)] }
+      : {}),
   };
   for (const d of diagnostics)
     console.info('Question recovery provider', {
@@ -240,6 +255,7 @@ export async function mathsAI(
       limited ? 60 : undefined,
     );
     error.diagnostics = diagnostics;
+    error.failedCloudProviders = [...new Set(failedCloudProviders)];
     throw error;
   }
   // Cache partial successes too. Resume requests carry only the missing numbers.

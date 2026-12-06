@@ -26,16 +26,21 @@ import { QuestionParser } from '../pdf/questions';
 import { normaliseBankOptions, normaliseQuestionOptions } from '../pdf/optionSplit';
 import { repairMathBank } from '../core/repairMathBank';
 import { extractGeneral } from './api';
-import { AggregateAgentError } from './aiOrchestrator';
+import {
+  AggregateAgentError,
+  createAiSessionTracker,
+  type AiSessionTracker,
+} from './aiOrchestrator';
 import { loadAiVault } from './aiKeys';
 import { canUseConnectedCloudAi } from './cloud';
 import { recoverMaths } from './mathsRecovery';
+import { verifyExtractedBankWithAi } from './pdfVerifier';
 import type { Commit, Progress } from './importer';
 import type { GeneralOutput } from '../../shared/general';
 import type { ExtractionOptions } from '../pdf/extractors/types';
 import { detectGridGeometry, runGridPanelsExtractor } from '../pdf/extractors/gridPanels';
 import { planPdfExtractionStrategy, runAiGuidedExtractor } from '../pdf/extractors/aiPlanRunner';
-import { parseQuizContent } from './quizImport';
+import { MAX_QUIZ_HTML_IMPORT_BYTES, parseQuizContent } from './quizImport';
 import { createExamSet } from '../core/exams';
 const banks = new Map<string, Bank>();
 const bankLoads = new Map<string, Promise<Bank>>();
@@ -147,16 +152,19 @@ export async function addNote(file: File, folderId: string, commit: Commit) {
   }));
 }
 
-export async function addImportedQuiz(file: File, folderId: string, commit: Commit) {
-  if (!file.size) throw new Error('This quiz file is empty.');
-  if (file.size > MAX_UPLOAD_BYTES) throw new Error(UPLOAD_SIZE_ERROR);
+async function buildImportedQuizBank(file: File, kind: Bank['kind'] = 'general') {
+  if (!file.size) throw new Error('This file is empty.');
+  if (file.size > MAX_QUIZ_HTML_IMPORT_BYTES)
+    throw new Error('Choose a quiz/HTML file no larger than 50 MB.');
   const text = await file.text();
   const parsed = parseQuizContent(file.name, text);
   const bankId = 'bank-' + uid();
+  const attachmentId = 'import-' + uid();
   const questions: MCQ[] = parsed.questions.map((q, i) => ({
     id: `${bankId}-q${i + 1}`,
     number: i + 1,
     stem: q.stem,
+    ...(q.topic ? { topic: q.topic } : {}),
     meaningHi: '',
     passage: q.passage,
     options: q.options.map((option, index) => ({
@@ -172,20 +180,77 @@ export async function addImportedQuiz(file: File, folderId: string, commit: Comm
     answerVerified: true,
     evidence: `Imported from ${file.name}`,
     explanation: q.explanation,
+    ...(q.questionImage ? { questionImage: q.questionImage } : {}),
+    ...(q.solutionImage ? { solutionImage: q.solutionImage } : {}),
   }));
   const bank: Bank = {
     version: 1,
     id: bankId,
-    kind: 'general',
+    kind,
     questions,
     study: [],
     warnings: parsed.warnings,
   };
   await saveBank(bank);
+  return { parsed, bank, bankId, attachmentId, questions };
+}
+
+export async function addImportedPractice(
+  file: File,
+  folder: Folder,
+  commit: Commit,
+) {
+  const kind: Bank['kind'] = folder.area === 'maths' ? 'maths' : 'general';
+  const { parsed, bankId, attachmentId, questions } = await buildImportedQuizBank(file, kind);
+  const attachment: Attachment = {
+    id: attachmentId,
+    folderId: folder.id,
+    name: parsed.name,
+    mime: file.type || 'text/html',
+    size: file.size,
+    pinned: false,
+    kind: 'practice',
+    createdAt: Date.now(),
+    bankId,
+    count: questions.length,
+    status: 'ready',
+  };
+  await commit((s) => ({
+    ...s,
+    monty: {
+      ...s.monty!,
+      banks: {
+        ...s.monty!.banks,
+        [bankId]: { id: bankId, kind, count: questions.length, studyCount: 0 },
+      },
+      attachments: {
+        ...s.monty!.attachments,
+        [attachmentId]: attachment,
+      },
+    },
+  }));
+  return { attachmentId, bankId, name: parsed.name, count: questions.length, warnings: parsed.warnings };
+}
+
+export async function addImportedQuiz(file: File, folderId: string, commit: Commit) {
+  const { parsed, bankId, attachmentId, questions } = await buildImportedQuizBank(file, 'general');
+  const attachment: Attachment = {
+    id: attachmentId,
+    folderId,
+    name: parsed.name,
+    mime: file.type || 'text/html',
+    size: file.size,
+    pinned: false,
+    kind: 'practice',
+    createdAt: Date.now(),
+    bankId,
+    count: questions.length,
+    status: 'ready',
+  };
   const generated = createExamSet(
     {
       folderId,
-      attachmentId: `import-${bankId}`,
+      attachmentId,
       bankId,
       name: parsed.name,
       source: 'pdf',
@@ -202,6 +267,10 @@ export async function addImportedQuiz(file: File, folderId: string, commit: Comm
         ...s.monty!.banks,
         [bankId]: { id: bankId, kind: 'general', count: questions.length, studyCount: 0 },
       },
+      attachments: {
+        ...s.monty!.attachments,
+        [attachmentId]: attachment,
+      },
       tests: {
         ...s.monty!.tests,
         ...Object.fromEntries(
@@ -210,14 +279,14 @@ export async function addImportedQuiz(file: File, folderId: string, commit: Comm
             {
               ...test,
               selectionNumbers: questions.map((q) => q.number),
-              durationMinutes: 15,
+              durationMinutes: undefined,
             },
           ]),
         ),
       },
     },
   }));
-  return { bankId, name: parsed.name, count: questions.length, warnings: parsed.warnings };
+  return { attachmentId, bankId, name: parsed.name, count: questions.length, warnings: parsed.warnings };
 }
 
 /**
@@ -327,6 +396,86 @@ export async function importPractice(
     runningImports.delete(id);
   }
 }
+function applyVisualCropSetting(bank: Bank, captureVisualCrops: boolean): Bank {
+  if (captureVisualCrops) return bank;
+  return {
+    ...bank,
+    questions: bank.questions.map(({ questionRegion: _qr, solutionRegion: _sr, ...q }) => q),
+    study: bank.study.map(({ visualRegion: _vr, ...s }) => s),
+  };
+}
+
+export async function verifyPracticeBankWithAi(
+  id: string,
+  folder: Folder,
+  current: () => State,
+  commit: Commit,
+  progress: Progress,
+  signal?: AbortSignal,
+) {
+  const attachment = current().monty?.attachments[id];
+  if (!attachment?.bankId) throw new Error('Extract this PDF first before verifying.');
+  const existingBank = await readBank(attachment.bankId);
+  const file = await readAttachment(id);
+  const pdf = await openPdf(file.bytes);
+  const session = createAiSessionTracker();
+  try {
+    const pages: PageData[] = [];
+    for (let n = 1; n <= pdf.count; n++) {
+      if (signal?.aborted) throw new Error('Verification paused.');
+      let page = await readJob<PageData>(`page-v2-${id}-${n}`);
+      if (!page) {
+        page = await pdf.page(n);
+        await saveJob(`page-v2-${id}-${n}`, page);
+      }
+      pages.push(page);
+      progress(`Loading page ${n} of ${pdf.count}`, Math.round((n / pdf.count) * 45));
+    }
+    const verified = await verifyExtractedBankWithAi(
+      existingBank,
+      pages,
+      pdf,
+      { includeImages: true },
+      session,
+      progress,
+      signal,
+    );
+    await saveBank(verified.result);
+    await commit((s) => {
+      const a = s.monty!.attachments[id];
+      if (!a) return s;
+      return {
+        ...s,
+        monty: {
+          ...s.monty!,
+          banks: {
+            ...s.monty!.banks,
+            [verified.result.id]: {
+              id: verified.result.id,
+              kind: verified.result.kind,
+              count: verified.result.questions.length,
+              studyCount: verified.result.study.length,
+            },
+          },
+          attachments: {
+            ...s.monty!.attachments,
+            [id]: {
+              ...a,
+              count: verified.result.questions.length,
+              status: verified.result.warnings.length ? 'review' : 'ready',
+              error: verified.result.warnings.join(' ') || undefined,
+            },
+          },
+        },
+      };
+    });
+    progress('Verification saved', 100);
+    return verified;
+  } finally {
+    await pdf.close();
+  }
+}
+
 async function processPractice(
   id: string,
   folder: Folder,
@@ -334,7 +483,7 @@ async function processPractice(
   commit: Commit,
   progress: Progress,
   signal?: AbortSignal,
-  extraction: ExtractionOptions = { mode: 'default', captureVisualCrops: true },
+  extraction: ExtractionOptions = { mode: 'default', engine: 'without-ai', captureVisualCrops: true },
 ) {
   const patch = async (update: Partial<Attachment>) =>
     commit((s) => ({
@@ -345,12 +494,14 @@ async function processPractice(
       },
     }));
   let pdf: Awaited<ReturnType<typeof openPdf>> | undefined;
+  const session = createAiSessionTracker();
   try {
     const attachment = current().monty!.attachments[id];
     if (!attachment) throw new Error('PDF was removed.');
     await patch({ status: 'reading', error: undefined });
     const file = await readAttachment(id);
     pdf = await openPdf(file.bytes);
+    const openedPdf = pdf;
     if (pdf.count > 500) throw new Error('Split PDFs longer than 500 pages.');
     const sourceQuestions = new QuestionParser();
     const math = new MathsParser(),
@@ -371,7 +522,7 @@ async function processPractice(
       math.add(page);
       if (folder.area !== 'maths') {
         idioms.add(page);
-        const parsed = parsePages([page], id);
+        const parsed = parsePages([page], id, { captureRegions: extraction.captureVisualCrops !== false });
         vocabulary.push(...parsed.entries);
         completeVocabulary &&= !parsed.unknownPages.length;
       }
@@ -382,188 +533,54 @@ async function processPractice(
     const detectedGrid = detectGridGeometry(pages);
     const customOverride = extraction.extractorOverride;
     const captureVisualCrops = extraction.captureVisualCrops !== false;
+    const engine = extraction.engine ?? (extraction.mode === 'custom' ? 'with-ai' : 'without-ai');
+    const includeImages = extraction.aiVariant !== 'text';
 
-    const wantsGridPanels =
-      customOverride === 'grid-panels' ||
-      (extraction.mode === 'default' && !!detectedGrid && detectedGrid.confidence >= 0.8);
-    const wantsCustomAi =
-      extraction.mode === 'custom' &&
-      (customOverride === 'ai-custom-plan' ||
-        customOverride === 'passage-rc' ||
-        customOverride === 'column-notes' ||
-        (customOverride === 'auto' && !!extraction.customPrompt?.trim()));
-    const customCloudOnly =
-      wantsCustomAi && !(await hasActivePersonalAgent()) && (await canUseConnectedCloudAi());
-
-    if (customCloudOnly) {
-      // The strategy router needs a JSON-plan prompt, which the shared backend does not
-      // expose. Cloud agents can still run page extraction, which is real AI content
-      // instead of offline placeholders. Grid/slide PDFs keep their panel layout and use
-      // the extractor's own cloud fallback.
-      bank = await generalBank(
-        pages,
-        folder.area,
-        bankId,
-        id,
-        pdf,
-        progress,
-        signal,
-        extraction,
-      );
-    } else if (wantsGridPanels) {
-      const cols = detectedGrid?.cols ?? 2;
-      const rows = detectedGrid?.rows ?? 2;
-      bank = await runGridPanelsExtractor({
-        pages,
-        cols,
-        rows,
-        area: folder.area,
-        bankId,
-        jobId: id,
-        pdf,
-        progress,
-        customPrompt: extraction.customPrompt,
-        captureVisualCrops,
-        signal,
-      });
-    } else if (wantsCustomAi) {
-      progress('Inspecting PDF with AI strategy router…', 56);
-      let plan: Awaited<ReturnType<typeof planPdfExtractionStrategy>> = null;
-      if (customOverride === 'auto') {
-        plan = await planPdfExtractionStrategy({ pages, area: folder.area, extraction, pdf, signal });
-      }
-      if (plan?.chosenExtractor === 'grid-panels' && plan.grid) {
-        bank = await runGridPanelsExtractor({
-          pages,
-          cols: plan.grid.cols,
-          rows: plan.grid.rows,
-          area: folder.area,
-          bankId,
-          jobId: id,
-          pdf,
-          progress,
-          customPrompt: extraction.customPrompt || plan.refinedPrompt,
-          captureVisualCrops: plan.attachVisualCrops && captureVisualCrops,
-          signal,
-        });
-      } else {
-        bank = await runAiGuidedExtractor({
-          pages,
-          area: folder.area,
-          bankId,
-          jobId: id,
-          strategyLabel: plan?.chosenExtractor ?? customOverride ?? 'ai-custom-plan',
-          customPrompt: [extraction.customPrompt, plan?.refinedPrompt].filter(Boolean).join('\n'),
-          captureVisualCrops,
-          pdf,
-          progress,
-          signal,
-        });
-      }
-    } else if (folder.area === 'maths') {
-      const normal = math.finish(bankId);
-      const generic = sourceQuestions.finish(bankId);
-      const useGeneric = generic.questions.length > normal.questions.length;
-      const worked = await workedQuestions(pages, bankId, async (number) => {
-        if (signal?.aborted) throw new Error('Import paused. The original PDF is saved.');
-        progress(`Reading marked answers · page ${number} of ${pdf!.count}`, 55);
-        return pdf!.graphics(number);
-      });
-      const parsedCount = Math.max(normal.questions.length, generic.questions.length);
-      const useWorked = worked && worked.bank.questions.length >= parsedCount;
-      bank = useWorked
-        ? { ...worked.bank, mathLayoutVersion: MATH_LAYOUT_VERSION }
-        : useGeneric
-          ? { ...generic, kind: 'maths', mathLayoutVersion: MATH_LAYOUT_VERSION }
-          : normal;
+    const buildOfflineBank = async (): Promise<Bank> => {
       if (
-        !useWorked &&
-        !bank.questions.length &&
-        (!bank.warnings.length || (!sourceQuestions.hasChoices() && !math.sourceAnswers().length))
+        customOverride === 'grid-panels' ||
+        (detectedGrid && detectedGrid.confidence >= 0.8)
       ) {
-        let aiPlan: Awaited<ReturnType<typeof planPdfExtractionStrategy>> = null;
-        let priorLocalError: Error | undefined;
-        try {
-          aiPlan = await planPdfExtractionStrategy({
-            pages,
-            area: folder.area,
-            extraction,
-            pdf,
-            signal,
-          });
-        } catch (err) {
-          if (err instanceof AggregateAgentError) priorLocalError = err;
-          else throw err;
-        }
-        if (aiPlan?.chosenExtractor === 'grid-panels') {
-          bank = await runGridPanelsExtractor({
-            pages,
-            cols: aiPlan.grid?.cols ?? 2,
-            rows: aiPlan.grid?.rows ?? 2,
-            area: folder.area,
-            bankId,
-            jobId: id,
-            pdf,
-            progress,
-            customPrompt: aiPlan.refinedPrompt || extraction.customPrompt,
-            captureVisualCrops,
-            signal,
-          });
-        } else {
-          bank = await generalBank(pages, folder.area, bankId, id, pdf, progress, signal, extraction, priorLocalError);
-        }
-      } else if (bank.warnings.length)
-        bank = await recoverMaths(
-          bank,
-          useWorked ? [] : useGeneric ? sourceQuestions.sourceAnswers() : math.sourceAnswers(),
-          id,
-          pdf,
+        return runGridPanelsExtractor({
+          pages,
+          cols: detectedGrid?.cols ?? 2,
+          rows: detectedGrid?.rows ?? 2,
+          area: folder.area,
+          bankId,
+          jobId: id,
+          pdf: openedPdf,
           progress,
+          captureVisualCrops,
+          offlineOnly: true,
           signal,
-          {
-            fragments: useWorked
-              ? worked.fragments
-              : useGeneric
-                ? sourceQuestions.recoveryFragments()
-                : undefined,
-            solutions: useWorked ? worked.solutions : undefined,
-            area: folder.area,
-            onCheckpoint: async (partial) => {
-              await saveBank(partial);
-              await patch({ bankId: partial.id, count: partial.questions.length });
-            },
-          },
-        );
-    } else {
+        });
+      }
+      if (folder.area === 'maths') {
+        const normal = math.finish(bankId);
+        const generic = sourceQuestions.finish(bankId);
+        const useGeneric = generic.questions.length > normal.questions.length;
+        const worked = await workedQuestions(pages, bankId, async (number) => {
+          if (signal?.aborted) throw new Error('Import paused. The original PDF is saved.');
+          progress(`Reading marked answers · page ${number} of ${pdf!.count}`, 55);
+          return pdf!.graphics(number);
+        });
+        const parsedCount = Math.max(normal.questions.length, generic.questions.length);
+        const useWorked = worked && worked.bank.questions.length >= parsedCount;
+        return useWorked
+          ? { ...worked.bank, mathLayoutVersion: MATH_LAYOUT_VERSION }
+          : useGeneric
+            ? { ...generic, kind: 'maths', mathLayoutVersion: MATH_LAYOUT_VERSION }
+            : normal;
+      }
       const normal = math.finish(bankId),
         generic = sourceQuestions.finish(bankId);
       const useGeneric = generic.questions.length >= normal.questions.length;
       const candidate = useGeneric ? generic : normal,
         phrases = idioms.finish(bankId);
       if (candidate.questions.length || sourceQuestions.hasChoices()) {
-        bank = { ...candidate, kind: 'general' };
-        if (bank.warnings.length)
-          bank = await recoverMaths(
-            bank,
-            useGeneric ? sourceQuestions.sourceAnswers() : math.sourceAnswers(),
-            id,
-            pdf,
-            progress,
-            signal,
-            {
-              fragments: useGeneric ? sourceQuestions.recoveryFragments() : undefined,
-              area: folder.area,
-              onCheckpoint: async (partial) => {
-                await saveBank(partial);
-                await patch({ bankId: partial.id, count: partial.questions.length });
-              },
-            },
-          );
-      } else if (
-        completeVocabulary &&
-        vocabulary.length >= 2 &&
-        vocabulary.every((e) => e.meaningEn && (e.meaningHi || e.synonyms.length))
-      ) {
+        return { ...candidate, kind: 'general' };
+      }
+      if (vocabulary.length) {
         const study = vocabulary.map((e, i) => ({
           id: `${bankId}-s${i + 1}`,
           title: e.word,
@@ -574,54 +591,307 @@ async function processPractice(
           synonyms: e.synonyms.map((r) => r.term),
           antonyms: e.antonyms.map((r) => r.term),
           example: e.example,
+          ...(captureVisualCrops && e.sourceRegion ? { visualRegion: e.sourceRegion } : {}),
         }));
-        bank = { ...new IdiomsParser(study).finish(bankId), kind: 'general' };
-      } else if (
-        phrases.study.length >= 2 &&
-        (folder.profile === 'idioms' ||
-          pages.some((p) => /idioms?\s*lecture|proverbs?/i.test(p.text))) &&
-        pages.every(
-          (p) =>
-            p.text.trim().length <= 30 ||
-            phrases.study.some((item) => item.page === p.number) ||
-            p.hasVisualContent,
-        )
-      )
-        bank = phrases;
-      else {
-        let aiPlan: Awaited<ReturnType<typeof planPdfExtractionStrategy>> = null;
-        let priorLocalError: Error | undefined;
-        try {
-          aiPlan = await planPdfExtractionStrategy({
+        return { ...new IdiomsParser(study).finish(bankId), kind: 'general' };
+      }
+      return phrases;
+    };
+
+    if (engine === 'without-ai') {
+      bank = await buildOfflineBank();
+    } else if (engine === 'builtin-verify') {
+      const localBank = applyVisualCropSetting(await buildOfflineBank(), captureVisualCrops);
+      const verified = await verifyExtractedBankWithAi(
+        localBank,
+        pages,
+        pdf,
+        { includeImages },
+        session,
+        progress,
+        signal,
+      );
+      bank = verified.result;
+    } else {
+      const wantsGridPanels =
+        customOverride === 'grid-panels' ||
+        (extraction.mode === 'default' && !!detectedGrid && detectedGrid.confidence >= 0.8);
+      const wantsCustomAi =
+        extraction.mode === 'custom' &&
+        (customOverride === 'ai-custom-plan' ||
+          customOverride === 'passage-rc' ||
+          customOverride === 'column-notes' ||
+          (customOverride === 'auto' && !!extraction.customPrompt?.trim()));
+      const customCloudOnly =
+        wantsCustomAi && !(await hasActivePersonalAgent()) && (await canUseConnectedCloudAi());
+
+      if (customCloudOnly) {
+        bank = await generalBank(
+          pages,
+          folder.area,
+          bankId,
+          id,
+          pdf,
+          progress,
+          signal,
+          extraction,
+          undefined,
+          session,
+        );
+      } else if (wantsGridPanels) {
+        const cols = detectedGrid?.cols ?? 2;
+        const rows = detectedGrid?.rows ?? 2;
+        bank = await runGridPanelsExtractor({
+          pages,
+          cols,
+          rows,
+          area: folder.area,
+          bankId,
+          jobId: id,
+          pdf,
+          progress,
+          customPrompt: extraction.customPrompt,
+          captureVisualCrops,
+          signal,
+          sessionTracker: session,
+        });
+      } else if (wantsCustomAi) {
+        progress('Inspecting PDF with AI strategy router…', 56);
+        let plan: Awaited<ReturnType<typeof planPdfExtractionStrategy>> = null;
+        if (customOverride === 'auto') {
+          plan = await planPdfExtractionStrategy({
             pages,
             area: folder.area,
             extraction,
             pdf,
             signal,
+            sessionTracker: session,
           });
-        } catch (err) {
-          if (err instanceof AggregateAgentError) priorLocalError = err;
-          else throw err;
         }
-        if (aiPlan?.chosenExtractor === 'grid-panels') {
+        if (plan?.chosenExtractor === 'grid-panels' && plan.grid) {
           bank = await runGridPanelsExtractor({
             pages,
-            cols: aiPlan.grid?.cols ?? 2,
-            rows: aiPlan.grid?.rows ?? 2,
+            cols: plan.grid.cols,
+            rows: plan.grid.rows,
             area: folder.area,
             bankId,
             jobId: id,
             pdf,
             progress,
-            customPrompt: aiPlan.refinedPrompt || extraction.customPrompt,
-            captureVisualCrops,
+            customPrompt: extraction.customPrompt || plan.refinedPrompt,
+            captureVisualCrops: plan.attachVisualCrops && captureVisualCrops,
             signal,
+            sessionTracker: session,
           });
         } else {
-          bank = await generalBank(pages, folder.area, bankId, id, pdf, progress, signal, extraction, priorLocalError);
+          bank = await runAiGuidedExtractor({
+            pages,
+            area: folder.area,
+            bankId,
+            jobId: id,
+            strategyLabel: plan?.chosenExtractor ?? customOverride ?? 'ai-custom-plan',
+            customPrompt: [extraction.customPrompt, plan?.refinedPrompt].filter(Boolean).join('\n'),
+            captureVisualCrops,
+            includeImages,
+            pdf,
+            progress,
+            signal,
+            sessionTracker: session,
+          });
+        }
+      } else if (folder.area === 'maths') {
+        const normal = math.finish(bankId);
+        const generic = sourceQuestions.finish(bankId);
+        const useGeneric = generic.questions.length > normal.questions.length;
+        const worked = await workedQuestions(pages, bankId, async (number) => {
+          if (signal?.aborted) throw new Error('Import paused. The original PDF is saved.');
+          progress(`Reading marked answers · page ${number} of ${pdf!.count}`, 55);
+          return pdf!.graphics(number);
+        });
+        const parsedCount = Math.max(normal.questions.length, generic.questions.length);
+        const useWorked = worked && worked.bank.questions.length >= parsedCount;
+        bank = useWorked
+          ? { ...worked.bank, mathLayoutVersion: MATH_LAYOUT_VERSION }
+          : useGeneric
+            ? { ...generic, kind: 'maths', mathLayoutVersion: MATH_LAYOUT_VERSION }
+            : normal;
+        if (
+          !useWorked &&
+          !bank.questions.length &&
+          (!bank.warnings.length || (!sourceQuestions.hasChoices() && !math.sourceAnswers().length))
+        ) {
+          let aiPlan: Awaited<ReturnType<typeof planPdfExtractionStrategy>> = null;
+          let priorLocalError: Error | undefined;
+          try {
+            aiPlan = await planPdfExtractionStrategy({
+              pages,
+              area: folder.area,
+              extraction,
+              pdf,
+              signal,
+              sessionTracker: session,
+            });
+          } catch (err) {
+            if (err instanceof AggregateAgentError) priorLocalError = err;
+            else throw err;
+          }
+          if (aiPlan?.chosenExtractor === 'grid-panels') {
+            bank = await runGridPanelsExtractor({
+              pages,
+              cols: aiPlan.grid?.cols ?? 2,
+              rows: aiPlan.grid?.rows ?? 2,
+              area: folder.area,
+              bankId,
+              jobId: id,
+              pdf,
+              progress,
+              customPrompt: aiPlan.refinedPrompt || extraction.customPrompt,
+              captureVisualCrops,
+              signal,
+              sessionTracker: session,
+            });
+          } else {
+            bank = await generalBank(
+              pages,
+              folder.area,
+              bankId,
+              id,
+              pdf,
+              progress,
+              signal,
+              extraction,
+              priorLocalError,
+              session,
+            );
+          }
+        } else if (bank.warnings.length)
+          bank = await recoverMaths(
+            bank,
+            useWorked ? [] : useGeneric ? sourceQuestions.sourceAnswers() : math.sourceAnswers(),
+            id,
+            pdf,
+            progress,
+            signal,
+            {
+              fragments: useWorked
+                ? worked.fragments
+                : useGeneric
+                  ? sourceQuestions.recoveryFragments()
+                  : undefined,
+              solutions: useWorked ? worked.solutions : undefined,
+              area: folder.area,
+              sessionTracker: session,
+              onCheckpoint: async (partial) => {
+                await saveBank(partial);
+                await patch({ bankId: partial.id, count: partial.questions.length });
+              },
+            },
+          );
+      } else {
+        const normal = math.finish(bankId),
+          generic = sourceQuestions.finish(bankId);
+        const useGeneric = generic.questions.length >= normal.questions.length;
+        const candidate = useGeneric ? generic : normal,
+          phrases = idioms.finish(bankId);
+        if (candidate.questions.length || sourceQuestions.hasChoices()) {
+          bank = { ...candidate, kind: 'general' };
+          if (bank.warnings.length)
+            bank = await recoverMaths(
+              bank,
+              useGeneric ? sourceQuestions.sourceAnswers() : math.sourceAnswers(),
+              id,
+              pdf,
+              progress,
+              signal,
+              {
+                fragments: useGeneric ? sourceQuestions.recoveryFragments() : undefined,
+                area: folder.area,
+                sessionTracker: session,
+                onCheckpoint: async (partial) => {
+                  await saveBank(partial);
+                  await patch({ bankId: partial.id, count: partial.questions.length });
+                },
+              },
+            );
+        } else if (
+          completeVocabulary &&
+          vocabulary.length >= 2 &&
+          vocabulary.every((e) => e.meaningEn && (e.meaningHi || e.synonyms.length))
+        ) {
+          const study = vocabulary.map((e, i) => ({
+            id: `${bankId}-s${i + 1}`,
+            title: e.word,
+            text: e.meaningEn,
+            hindi: e.meaningHi,
+            page: e.sources[0]?.page ?? 1,
+            mnemonic: e.mnemonic,
+            synonyms: e.synonyms.map((r) => r.term),
+            antonyms: e.antonyms.map((r) => r.term),
+            example: e.example,
+            ...(captureVisualCrops && e.sourceRegion ? { visualRegion: e.sourceRegion } : {}),
+          }));
+          bank = { ...new IdiomsParser(study).finish(bankId), kind: 'general' };
+        } else if (
+          phrases.study.length >= 2 &&
+          (folder.profile === 'idioms' ||
+            pages.some((p) => /idioms?\s*lecture|proverbs?/i.test(p.text))) &&
+          pages.every(
+            (p) =>
+              p.text.trim().length <= 30 ||
+              phrases.study.some((item) => item.page === p.number) ||
+              p.hasVisualContent,
+          )
+        )
+          bank = phrases;
+        else {
+          let aiPlan: Awaited<ReturnType<typeof planPdfExtractionStrategy>> = null;
+          let priorLocalError: Error | undefined;
+          try {
+            aiPlan = await planPdfExtractionStrategy({
+              pages,
+              area: folder.area,
+              extraction,
+              pdf,
+              signal,
+              sessionTracker: session,
+            });
+          } catch (err) {
+            if (err instanceof AggregateAgentError) priorLocalError = err;
+            else throw err;
+          }
+          if (aiPlan?.chosenExtractor === 'grid-panels') {
+            bank = await runGridPanelsExtractor({
+              pages,
+              cols: aiPlan.grid?.cols ?? 2,
+              rows: aiPlan.grid?.rows ?? 2,
+              area: folder.area,
+              bankId,
+              jobId: id,
+              pdf,
+              progress,
+              customPrompt: aiPlan.refinedPrompt || extraction.customPrompt,
+              captureVisualCrops,
+              signal,
+              sessionTracker: session,
+            });
+          } else {
+            bank = await generalBank(
+              pages,
+              folder.area,
+              bankId,
+              id,
+              pdf,
+              progress,
+              signal,
+              extraction,
+              priorLocalError,
+              session,
+            );
+          }
         }
       }
     }
+    bank = applyVisualCropSetting(bank, captureVisualCrops);
     await saveBank(bank);
     await commit((s) => {
       const a = s.monty!.attachments[id];
@@ -674,7 +944,10 @@ async function generalBank(
   signal?: AbortSignal,
   extraction?: ExtractionOptions,
   priorLocalError?: Error,
+  sessionTracker?: AiSessionTracker,
 ): Promise<Bank> {
+  const session = sessionTracker ?? createAiSessionTracker();
+  const includeImages = extraction?.aiVariant !== 'text';
   const useful = pages.filter((p) => p.text.trim().length > 30 || p.hasVisualContent);
   const outputs: GeneralOutput[] = [];
   const warnings: string[] = [];
@@ -705,19 +978,21 @@ async function generalBank(
             area,
             task: 'study',
             customPrompt: extraction?.customPrompt,
-            skipLocalAgents: !!priorLocalError,
+            skipLocalAgents: !!priorLocalError || session.localAgentsExhausted,
             priorLocalError,
             pages: await Promise.all(
               group.map(async (p) => ({
                 number: p.number,
                 text: readingText(p).slice(0, 30000),
-                ...(area === 'maths' || p.hasVisualContent || /[\uFFFD\uE000-\uF8FF]/.test(p.text)
+                ...(includeImages &&
+                (area === 'maths' || p.hasVisualContent || /[\uFFFD\uE000-\uF8FF]/.test(p.text))
                   ? { image: await pdf.image(p.number) }
                   : {}),
               })),
             ),
           },
           signal,
+          session,
         );
         await saveJob(key, result);
       } catch (error) {
@@ -727,8 +1002,9 @@ async function generalBank(
         );
         if (error instanceof AggregateAgentError || ++consecutiveFailures >= 2) {
           if (position < useful.length) {
+            const remaining = useful.slice(position).map((p) => p.number);
             warnings.push(
-              `Pages ${useful[position].number} onward are waiting for extraction. Resume this import to continue.`,
+              `Unresolved pages ${remaining.join(', ')}: resume or edit manually.`,
             );
           }
           break;

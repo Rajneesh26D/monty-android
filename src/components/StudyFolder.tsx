@@ -32,12 +32,21 @@ import {
   Wand2,
   Download,
   Upload,
+  ShieldCheck,
 } from 'lucide-react';
 import type { State } from '../../shared/types';
 import { uid } from '../../shared/types';
 import type { Folder, Attachment, Bank, Exam, MCQ, StudyItem } from '../../shared/monty';
 import type { Commit } from '../services/importer';
-import { addPractice, addImportedQuiz, importPractice, readBank, saveBank } from '../services/workspace';
+import {
+  addPractice,
+  addImportedPractice,
+  addImportedQuiz,
+  importPractice,
+  verifyPracticeBankWithAi,
+  readBank,
+  saveBank,
+} from '../services/workspace';
 import { downloadSavedFile, readAttachment, removeAttachment } from '../storage/repository';
 import { pdfName } from '../services/openPdf';
 import { startExam, time, createExamSet, scoredExamSummary } from '../core/exams';
@@ -89,9 +98,13 @@ export function StudyFolder({
     [limit, setLimit] = useState(30),
     [slideDeckMode, setSlideDeckMode] = useState(false),
     [slideIndex, setSlideIndex] = useState(0),
-    [promptSheetOpen, setPromptSheetOpen] = useState(false),
+    [pendingPdfFiles, setPendingPdfFiles] = useState<File[]>([]),
     [reextractTarget, setReextractTarget] = useState<Attachment | null>(null);
-  const pendingExtraction = useRef<ExtractionOptions>({ mode: 'default', captureVisualCrops: true });
+  const pendingExtraction = useRef<ExtractionOptions>({
+    mode: 'default',
+    engine: 'without-ai',
+    captureVisualCrops: true,
+  });
   const [quizSource, setQuizSource] = useState<{
     key: string;
     questions: MCQ[];
@@ -101,6 +114,7 @@ export function StudyFolder({
   } | null>(null);
   const controller = useRef<AbortController | null>(null),
     upload = useRef<HTMLInputElement>(null),
+    practiceQuizUpload = useRef<HTMLInputElement>(null),
     quizUpload = useRef<HTMLInputElement>(null);
   const [importingQuiz, setImportingQuiz] = useState(false);
   const w = state.monty!,
@@ -193,6 +207,7 @@ export function StudyFolder({
     const sourceBank = await readBank(t.bankId);
     let minutes = t.durationMinutes ?? 15;
     let nextCustomization = t.customization ?? defaultQuizCustomization;
+    let nextMode = t.mode ?? 'test';
     if (t.latest || t.durationMinutes == null) {
       const setup = await chooseSetup(
         t.name,
@@ -201,12 +216,16 @@ export function StudyFolder({
         t.customization,
         false,
         t.durationMinutes ?? 15,
+        t.mode ?? 'test',
       );
       if (setup === null) return;
       minutes = setup.minutes;
       nextCustomization = setup;
+      nextMode = setup.mode;
     }
-    await patchTest(t.id, (test) => startExam(test, minutes, nextCustomization, sourceBank));
+    await patchTest(t.id, (test) =>
+      startExam(test, minutes, nextCustomization, sourceBank, nextMode),
+    );
     setActiveId(t.id);
     setResultId(null);
     setSelectedPdf(null);
@@ -273,6 +292,32 @@ export function StudyFolder({
         );
     } catch (e) {
       notify(e instanceof Error ? e.message : 'Import interrupted.');
+    } finally {
+      controller.current = null;
+      setProgress(null);
+    }
+  }
+  async function runVerify(id: string) {
+    if (controller.current) return;
+    controller.current = new AbortController();
+    try {
+      const res = await verifyPracticeBankWithAi(
+        id,
+        folder,
+        current,
+        commit,
+        (message, percent) => setProgress({ message, percent }),
+        controller.current.signal,
+      );
+      notify(
+        `Verified ${res.verifiedCount} questions (${res.patchedCount} updated).${
+          res.unresolved.unresolvedQuestions.length
+            ? ` Unresolved: Q${res.unresolved.unresolvedQuestions.join(', Q')}.`
+            : ''
+        }`,
+      );
+    } catch (e) {
+      notify(e instanceof Error ? e.message : 'AI verification failed.');
     } finally {
       controller.current = null;
       setProgress(null);
@@ -368,7 +413,7 @@ export function StudyFolder({
         name: bookmarkSource
           ? 'Bookmarks'
           : selection.length > 1
-            ? `Combined · ${selection.length} PDFs`
+            ? `Combined · ${selection.length} Banks`
             : (files.find((f) => f.id === selection[0])?.name ?? 'Quiz'),
         source: bookmarkSource ? 'bookmarks' : selection.length > 1 ? 'combined' : 'pdf',
       },
@@ -376,6 +421,7 @@ export function StudyFolder({
       1,
       null,
       setup,
+      setup.mode,
     );
     await commit((s) => ({
       ...s,
@@ -390,13 +436,22 @@ export function StudyFolder({
           ...Object.fromEntries(
             generated.map((t) => [
               t.id,
-              { ...t, selectionNumbers: numbers, durationMinutes: setup.minutes },
+              {
+                ...t,
+                selectionNumbers: numbers,
+                durationMinutes: setup.minutes,
+                mode: setup.mode,
+              },
             ]),
           ),
         },
       },
     }));
-    notify('Test created. Start it when you are ready.');
+    notify(
+      setup.mode === 'quiz'
+        ? 'Quiz created. Start it when you are ready.'
+        : 'Test created. Start it when you are ready.',
+    );
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     document.getElementById(generated[0].id)?.scrollIntoView({ block: 'nearest' });
   }
@@ -421,7 +476,13 @@ export function StudyFolder({
           )}
           <p className="muted">
             {t.questionIds.length} questions ·{' '}
-            {t.durationMinutes === 0 ? 'Untimed' : `${t.durationMinutes ?? 15} min`}
+            {t.mode === 'quiz'
+              ? 'Quiz Mode · Untimed'
+              : t.durationMinutes === 0
+                ? 'Untimed'
+                : t.durationMinutes != null
+                  ? `${t.durationMinutes} min`
+                  : 'Configure on start'}
           </p>
           {t.draft && (
             <small>
@@ -455,11 +516,11 @@ export function StudyFolder({
             setResultId(null);
           }}
         >
-          Resume test
+          {t.mode === 'quiz' ? 'Resume quiz' : 'Resume test'}
         </button>
       ) : !t.latest ? (
         <button className="primary full" onClick={() => void act(() => start(t))}>
-          Start test
+          {t.mode === 'quiz' ? 'Start quiz' : 'Start test'}
         </button>
       ) : null}
       {t.latest && (
@@ -783,16 +844,15 @@ export function StudyFolder({
                   <button
                     type="button"
                     className="secondary"
-                    disabled={!!progress}
-                    onClick={() => setPromptSheetOpen(true)}
+                    disabled={!!progress || importingQuiz}
+                    onClick={() => practiceQuizUpload.current?.click()}
                   >
-                    <Wand2 size={16} /> With prompt
+                    <Upload size={16} /> Import HTML / Quiz
                   </button>
                   <button
                     className="primary"
                     disabled={!!progress}
                     onClick={() => {
-                      pendingExtraction.current = { mode: 'default', captureVisualCrops: true };
                       upload.current?.click();
                     }}
                   >
@@ -800,6 +860,25 @@ export function StudyFolder({
                   </button>
                 </div>
               </div>
+              <input
+                ref={practiceQuizUpload}
+                hidden
+                type="file"
+                accept=".html,.htm,.json,.md,.markdown,.txt,text/html,application/json,text/plain,text/markdown"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = '';
+                  if (!file) return;
+                  setImportingQuiz(true);
+                  void act(async () => {
+                    const result = await addImportedPractice(file, folder, commit);
+                    notify(
+                      `${result.name}: ${result.count} question${result.count === 1 ? '' : 's'} imported into Practice & Quiz banks.`,
+                    );
+                    if (result.warnings.length) notify(result.warnings[0]);
+                  }).finally(() => setImportingQuiz(false));
+                }}
+              />
               <input
                 ref={upload}
                 hidden
@@ -809,9 +888,7 @@ export function StudyFolder({
                 onChange={(e) => {
                   const picked = Array.from(e.target.files ?? []);
                   e.target.value = '';
-                  void (async () => {
-                    for (const file of picked) await run(file);
-                  })();
+                  if (picked.length) setPendingPdfFiles(picked);
                 }}
               />
               {math && (
@@ -883,33 +960,47 @@ export function StudyFolder({
                           className="primary"
                           onClick={() => {
                             setSelectedPdf(file.id);
-                            setStudyMode(!math);
+                            setStudyMode(!math && !file.id.startsWith('import-'));
                           }}
                         >
                           Practice
                         </button>
                       )}
-                      <button className="secondary" onClick={() => openPdf(file)}>
-                        Open PDF
-                      </button>
-                      <button
-                        type="button"
-                        className="secondary"
-                        aria-label={`Download ${file.name}`}
-                        onClick={() =>
-                          void act(async () => {
-                            await downloadSavedFile(file.id, pdfName(file.name), 'application/pdf');
-                          })
-                        }
-                      >
-                        <Download size={16} /> Download
-                      </button>
+                      {file.mime === 'application/pdf' && !file.id.startsWith('import-') && (
+                        <>
+                          <button className="secondary" onClick={() => openPdf(file)}>
+                            Open PDF
+                          </button>
+                          <button
+                            type="button"
+                            className="secondary"
+                            aria-label={`Download ${file.name}`}
+                            onClick={() =>
+                              void act(async () => {
+                                await downloadSavedFile(file.id, pdfName(file.name), 'application/pdf');
+                              })
+                            }
+                          >
+                            <Download size={16} /> Download
+                          </button>
+                        </>
+                      )}
                       {file.bankId && (
                         <button className="text-button" onClick={() => setReview(file)}>
-                          Review / edit
+                          {file.status !== 'ready' || file.error ? 'Add / Edit manually' : 'Review / edit'}
                         </button>
                       )}
-                      {file.status !== 'ready' && (
+                      {file.bankId && file.mime === 'application/pdf' && !file.id.startsWith('import-') && (
+                        <button
+                          type="button"
+                          className="text-button"
+                          disabled={!!progress}
+                          onClick={() => void runVerify(file.id)}
+                        >
+                          <ShieldCheck size={14} /> Verify with AI
+                        </button>
+                      )}
+                      {file.status !== 'ready' && file.mime === 'application/pdf' && !file.id.startsWith('import-') && (
                         <button
                           className="text-button"
                           disabled={!!progress}
@@ -918,14 +1009,16 @@ export function StudyFolder({
                           Resume import
                         </button>
                       )}
-                      <button
-                        type="button"
-                        className="text-button"
-                        disabled={!!progress}
-                        onClick={() => setReextractTarget(file)}
-                      >
-                        <Wand2 size={14} /> Re-extract
-                      </button>
+                      {file.mime === 'application/pdf' && !file.id.startsWith('import-') && (
+                        <button
+                          type="button"
+                          className="text-button"
+                          disabled={!!progress}
+                          onClick={() => setReextractTarget(file)}
+                        >
+                          <Wand2 size={14} /> Re-extract
+                        </button>
+                      )}
                     </div>
                   </PdfCard>
                 ))}
@@ -979,7 +1072,7 @@ export function StudyFolder({
                     className={!bookmarkSource ? 'selected' : ''}
                     onClick={() => setBookmarkSource(false)}
                   >
-                    From PDFs
+                    From PDFs / Banks
                   </button>
                   <button
                     className={bookmarkSource ? 'selected' : ''}
@@ -994,7 +1087,7 @@ export function StudyFolder({
                   </p>
                 ) : (
                   <div className="pdf-checklist">
-                    <p className="muted">Select one or more PDFs</p>
+                    <p className="muted">Select one or more PDFs / Question Banks</p>
                     {files
                       .filter((f) => f.bankId)
                       .map((f) => (
@@ -1156,23 +1249,25 @@ export function StudyFolder({
         }}
       />
       <PdfImportSheet
-        open={promptSheetOpen || !!reextractTarget}
-        fileNames={reextractTarget ? [reextractTarget.name] : ['Selected PDF']}
+        open={pendingPdfFiles.length > 0 || !!reextractTarget}
+        fileNames={reextractTarget ? [reextractTarget.name] : pendingPdfFiles.map((f) => f.name)}
         areaLabel={folder.name}
         isReextract={!!reextractTarget}
         onClose={() => {
-          setPromptSheetOpen(false);
+          setPendingPdfFiles([]);
           setReextractTarget(null);
         }}
         onConfirm={(opts) => {
           const target = reextractTarget;
-          setPromptSheetOpen(false);
+          const filesToRun = pendingPdfFiles;
+          setPendingPdfFiles([]);
           setReextractTarget(null);
           if (target) {
             void run(undefined, target.id, { ...opts, forceReprocess: true });
-          } else {
-            pendingExtraction.current = opts;
-            upload.current?.click();
+          } else if (filesToRun.length) {
+            void (async () => {
+              for (const f of filesToRun) await run(f, undefined, opts);
+            })();
           }
         }}
       />

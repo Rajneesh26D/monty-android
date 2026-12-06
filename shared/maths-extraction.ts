@@ -3,6 +3,7 @@ import { sourceSolutionSchema } from './monty';
 export const mathsRequestSchema = z.object({
   area: z.enum(['maths', 'grammar', 'reading', 'vocab']),
   task: z.literal('recover-questions').optional(),
+  skipCloudProviders: z.array(z.enum(['gemini', 'inferx', 'openrouter'])).max(3).optional(),
   exclude: z
     .array(z.object({ number: z.number().int().positive(), part: z.string().max(20) }))
     .max(2000)
@@ -36,6 +37,7 @@ export const mathsRequestSchema = z.object({
 export const mathsOutputSchema = z.object({
   provider: z.string().max(120).optional(),
   model: z.string().max(200).optional(),
+  failedCloudProviders: z.array(z.enum(['gemini', 'inferx', 'openrouter'])).max(3).optional(),
   questions: z
     .array(
       z.object({

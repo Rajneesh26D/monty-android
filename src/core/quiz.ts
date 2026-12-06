@@ -124,9 +124,13 @@ export function startAttempt(
   test: QuizTest,
   minutes = 15,
   customization: QuizCustomization = test.customization ?? defaultQuizCustomization,
+  mode: 'test' | 'quiz' = test.mode ?? 'test',
 ): QuizTest {
+  const effectiveMinutes = mode === 'quiz' ? 0 : minutes;
   return {
     ...test,
+    mode,
+    durationMinutes: effectiveMinutes,
     customization: {
       shuffleQuestions: customization.shuffleQuestions,
       shuffleOptions: customization.shuffleOptions,
@@ -134,7 +138,7 @@ export function startAttempt(
     draft: {
       id: uid(),
       ...createAttemptOrder(test.questions, customization),
-      clock: { ...freshClock(minutes), paused: false },
+      clock: { ...freshClock(effectiveMinutes), paused: false },
       index: 0,
       answers: {},
       visited: [],

@@ -57,6 +57,7 @@ export const mcqSchema = z
     number: z.number().int().positive(),
     sourcePart: z.string().max(20).optional(),
     stem: z.string().min(1).max(18000),
+    topic: z.string().max(300).optional(),
     meaningHi: z.string().default(''),
     passage: z.string().default(''),
     options: z
@@ -74,6 +75,8 @@ export const mcqSchema = z
     sourceSolution: sourceSolutionSchema.optional(),
     questionRegion: pdfRegionSchema.optional(),
     solutionRegion: pdfRegionSchema.optional(),
+    questionImage: z.string().optional(),
+    solutionImage: z.string().optional(),
   })
   .refine((q) => q.options.some((o) => o.id === q.answerId), 'Answer must match an option');
 export type MCQ = z.infer<typeof mcqSchema>;
@@ -125,6 +128,7 @@ export const examSchema = z.object({
   bankId: z.string(),
   name: z.string(),
   source: z.enum(['pdf', 'combined', 'bookmarks']).default('pdf'),
+  mode: z.enum(['test', 'quiz']).default('test'),
   questionIds: z.array(z.string()).min(1),
   customization: quizCustomizationSchema.optional(),
   selectionNumbers: z.array(z.number().int().positive()).optional(),

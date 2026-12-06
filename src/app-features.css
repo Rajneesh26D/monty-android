@@ -602,3 +602,159 @@
   min-width: 0;
   flex: 0 1 auto;
 }
+
+/* --------------------------------------------------------------------------
+   AI Agents Dashboard mobile overflow hardening (320px, 393px, 135% scale)
+   -------------------------------------------------------------------------- */
+.ai-dashboard-page,
+.ai-dashboard-page .panel,
+.ai-key-form,
+.ai-agent-list,
+.ai-agent-card,
+.ai-kpi-grid,
+.provider-picker,
+.provider-picker-trigger,
+.provider-dropdown,
+.auto-model-banner,
+.ai-advanced-box,
+.agent-status-trace {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.ai-dashboard-page {
+  overflow-x: clip;
+}
+.ai-dashboard-page .dashboard-stat,
+.ai-dashboard-page .dashboard-stat > div {
+  min-width: 0;
+}
+.ai-dashboard-page .dashboard-stat strong,
+.ai-dashboard-page .dashboard-stat span {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.ai-dashboard-page code,
+.ai-agent-card code,
+.agent-status-trace code,
+.cost-badge,
+.auto-model-banner small {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  white-space: normal;
+  max-width: 100%;
+}
+.ai-dashboard-page .field,
+.ai-dashboard-page .field input,
+.ai-dashboard-page .field select,
+.ai-dashboard-page .field textarea {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+@media (max-width: 720px) {
+  .ai-kpi-grid,
+  .native-shell .ai-kpi-grid,
+  .web-shell .ai-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+}
+@media (max-width: 359px) {
+  .ai-kpi-grid,
+  .native-shell .ai-kpi-grid,
+  .web-shell .ai-kpi-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* --------------------------------------------------------------------------
+   PDF Import Choice Sheet, Q/A Image Toggles, Topic Pill & Quiz Mode
+   -------------------------------------------------------------------------- */
+.extraction-engine-list {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0 14px;
+}
+.extraction-engine-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1.5px solid var(--line);
+  background: var(--surface-2);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.extraction-engine-option > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--accent);
+}
+.extraction-engine-option > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.extraction-engine-option strong {
+  font-size: 14px;
+  line-height: 1.3;
+}
+.extraction-engine-option small {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+.extraction-engine-option.selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.qa-image-toggles {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 10px 0 4px;
+  max-width: 100%;
+}
+.qa-image-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 12px;
+  font-size: 12.5px;
+}
+.topic-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  margin-bottom: 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 650;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.answer-explanation-text {
+  white-space: pre-line;
+}
+.quiz-mode-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.quiz-mode-bar .eyebrow {
+  font-size: 12px;
+  letter-spacing: 0.4px;
+  text-transform: none;
+  color: var(--muted);
+}
