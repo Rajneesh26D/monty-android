@@ -950,7 +950,7 @@ export function StudyFolder({
               ref={quizUpload}
               hidden
               type="file"
-              accept=".json,.md,.markdown,.html,.htm,.txt,application/json,text/plain,text/markdown,text/html"
+              accept=".json,.md,.markdown,.html,.htm,.txt,application/json,application/octet-stream,text/plain,text/markdown,text/html"
               onChange={(event) => {
                 const file = event.target.files?.[0];
                 event.target.value = '';

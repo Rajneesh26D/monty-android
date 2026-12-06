@@ -102,7 +102,7 @@ export function UpdatePrompt() {
           type="button"
           className="icon-button"
           aria-label="Close update prompt"
-          onClick={skip}
+          onClick={() => setOpen(false)}
         >
           <X size={18} />
         </button>
