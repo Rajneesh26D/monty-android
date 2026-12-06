@@ -13,19 +13,29 @@ import { resetAiVaultCacheForTests, sortAgents, type ConfiguredAgent } from '../
 import { listOpenRouterFreeModels, resetOpenRouterCacheForTests } from '../src/services/aiTransport';
 import {
   AggregateAgentError,
+  emitAgentStatus,
+  formatCompactModelName,
+  getLastSuccessfulAgent,
+  resetAgentStatusForTests,
   runWithAgentFallback,
   type AgentStatusEvent,
   subscribeAgentStatus,
 } from '../src/services/aiOrchestrator';
+import { AgentModelChip } from '../src/components/AgentModelChip';
+import { AgentStatusBar } from '../src/components/AgentStatusBar';
+import { MCQView } from '../src/components/MCQView';
 import { AiProvidersSettings } from '../src/components/AiProvidersSettings';
 import { AiAgentsDashboard } from '../src/components/AiAgentsDashboard';
 import { PdfImportSheet } from '../src/components/PdfImportSheet';
-import { fetchCloudAgents } from '../src/services/api';
+import { extractGeneral, fetchCloudAgents } from '../src/services/api';
+import { mcqSchema } from '../shared/monty';
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   resetAiVaultCacheForTests();
   resetOpenRouterCacheForTests();
+  resetAgentStatusForTests();
 });
 
 describe('AI provider catalog, Gemini 1..9 cascade & priority ordering', () => {
@@ -232,6 +242,17 @@ describe('Auto cascade, Gemma compatibility, Retire & Retry-Once fallback engine
     ).rejects.toBeInstanceOf(AggregateAgentError);
     expect(calls).toBe(2); // 1 per provider key (no retry and no futile cascade after 401 auth rejection)
   });
+
+  it('explains how to enable AI when no personal key is configured', async () => {
+    await expect(
+      runWithAgentFallback({
+        taskLabel: 'No keys test',
+        systemPrompt: 'sys',
+        userPrompt: 'usr',
+        validate: (raw) => raw,
+      }),
+    ).rejects.toThrow(/Add one in Settings → AI Agents/);
+  });
 });
 
 describe('Settings AI Dashboard & PdfImportSheet rendering', () => {
@@ -353,5 +374,152 @@ describe('Settings AI Dashboard & PdfImportSheet rendering', () => {
     });
     expect(res.modelUsed).toBe('gemini-3.8-flash');
     expect(seenUrls.filter((u) => u.includes('gemini-4-hydrogen'))).toHaveLength(1);
+  });
+});
+
+describe('Header AI indicator, AgentStatusBar, and honest MCQ answer rendering', () => {
+  it('never emits or renders the fallback chain inside the header chip and persists last successful agent', async () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+    });
+    vi.stubEnv('VITE_HOSTED', 'true');
+    const events: AgentStatusEvent[] = [];
+    const unsub = subscribeAgentStatus((ev) => events.push(ev));
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            provider: 'Gemini',
+            model: 'gemini-2.5-flash',
+            study: [{ title: 'Topic', text: 'Details', hindi: '', page: 1 }],
+            questions: [],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      ),
+    );
+
+    await extractGeneral({
+      area: 'maths',
+      pages: [{ number: 1, text: 'Compound interest basics' }],
+    });
+    unsub();
+
+    const running = events.find((e) => e.phase === 'running')!;
+    expect(running.model).toBe('choosing model');
+    expect(running.model).not.toContain('→');
+    expect(running.chain).toEqual(['Gemini', 'InferX', 'OpenRouter']);
+
+    const barHtml = renderToStaticMarkup(createElement(AgentStatusBar));
+    // After succeeding, AgentStatusBar hides while AgentModelChip shows persisted agent + model.
+    expect(barHtml).toBe('');
+
+    const chipHtml = renderToStaticMarkup(createElement(AgentModelChip));
+    expect(chipHtml).toContain('Cloud Gemini');
+    expect(chipHtml).toContain('gemini-2.5-fl…');
+    expect(chipHtml).not.toContain('→');
+    expect(chipHtml).not.toContain('agent-model-popover');
+    expect(getLastSuccessfulAgent()).toEqual({
+      agentLabel: 'Cloud Gemini',
+      model: 'gemini-2.5-flash',
+      providerId: 'gemini',
+    });
+
+    // Even when a later cloud call is running/failing, AgentStatusBar shows the chain and
+    // AgentModelChip shows only the real model, never the chain.
+    emitAgentStatus({
+      active: true,
+      taskLabel: 'Extract maths content',
+      agentLabel: 'Cloud Gemini',
+      model: 'gemini-2.5-flash',
+      chain: ['Gemini', 'InferX', 'OpenRouter'],
+      phase: 'running',
+      message: 'Trying the shared cloud agents…',
+      attempt: 1,
+      maxAttempts: 3,
+      history: [],
+    });
+    const activeBarHtml = renderToStaticMarkup(createElement(AgentStatusBar));
+    expect(activeBarHtml).toContain('Gemini → InferX → OpenRouter');
+    const activeChipHtml = renderToStaticMarkup(createElement(AgentModelChip));
+    expect(activeChipHtml).not.toContain('InferX');
+    expect(activeChipHtml).not.toContain('OpenRouter');
+    expect(formatCompactModelName('nvidia/nemotron-3.5-super-vl:free')).toBe('nemotron-3.5-…');
+  });
+
+  it('renders unverified PDF answers honestly and labels imported/AI/PDF sources accurately', () => {
+    const unverified = mcqSchema.parse({
+      id: 'b-q1',
+      number: 1,
+      stem: 'Unmarked slide question',
+      options: [
+        { id: '0', label: 'A', text: '2,120.50' },
+        { id: '1', label: 'B', text: '2,520.50' },
+      ],
+      answerId: '0',
+      answerVerified: false,
+      page: 7,
+      origin: 'pdf',
+      answerOrigin: 'pdf',
+      solutionRegion: { page: 7, bounds: [0.02, 0.02, 0.48, 0.48] },
+    });
+    const unverifiedHtml = renderToStaticMarkup(
+      createElement(MCQView, { question: unverified, selected: '1', reveal: true }),
+    );
+    expect(unverifiedHtml).toContain('Answer review');
+    expect(unverifiedHtml).toContain('isn&#x27;t marked in this PDF');
+    expect(unverifiedHtml).toContain('Original solution from the PDF');
+    expect(unverifiedHtml).not.toContain('Correct answer');
+    expect(unverifiedHtml).not.toContain('Incorrect');
+
+    const imported = mcqSchema.parse({
+      id: 'imp-q7',
+      number: 7,
+      stem: 'Each of the boys ____ present.',
+      options: [
+        { id: 'A', label: 'A', text: 'was' },
+        { id: 'B', label: 'B', text: 'were' },
+      ],
+      answerId: 'A',
+      page: 7,
+      origin: 'import',
+      answerOrigin: 'import',
+      evidence: 'Imported from Pronoun_PYQ_Test.html',
+      explanation: 'Singular verb with each of.',
+    });
+    const importedHtml = renderToStaticMarkup(
+      createElement(MCQView, { question: imported, selected: 'A', reveal: true }),
+    );
+    expect(importedHtml).toContain('Singular verb with each of.');
+    expect(importedHtml).toContain('Answer from the imported quiz · Question 7');
+    expect(importedHtml).not.toContain('Answer supplied by the PDF');
+
+    const aiSolved = mcqSchema.parse({
+      id: 'ai-q1',
+      number: 1,
+      stem: '2 + 2 = ?',
+      options: [
+        { id: '0', label: 'A', text: '4' },
+        { id: '1', label: 'B', text: '5' },
+      ],
+      answerId: '0',
+      page: 1,
+      origin: 'pdf',
+      answerOrigin: 'ai',
+      explanation: '2 plus 2 equals 4.',
+    });
+    const aiHtml = renderToStaticMarkup(
+      createElement(MCQView, { question: aiSolved, selected: '0', reveal: true }),
+    );
+    expect(aiHtml).toContain('AI-solved from the source');
   });
 });

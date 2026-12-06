@@ -398,6 +398,7 @@ export class MathsParser {
         pages: row.pages,
         origin: 'pdf',
         answerOrigin: 'pdf',
+        answerVerified: true,
         evidence: 'Answer key from the original PDF',
         explanation: '',
       });
@@ -515,6 +516,7 @@ export class IdiomsParser {
           pages: [e.page],
           origin: 'pdf' as const,
           answerOrigin: 'pdf' as const,
+          answerVerified: true,
           evidence: e.text,
           explanation: e.text,
         },

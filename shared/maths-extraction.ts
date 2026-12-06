@@ -34,6 +34,8 @@ export const mathsRequestSchema = z.object({
     .max(2000),
 });
 export const mathsOutputSchema = z.object({
+  provider: z.string().max(120).optional(),
+  model: z.string().max(200).optional(),
   questions: z
     .array(
       z.object({

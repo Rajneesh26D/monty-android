@@ -14,6 +14,7 @@ import {
 import { type State, emptyState } from '../../shared/types';
 import { stateSchema } from '../../shared/state-schema';
 import { upgradeState } from '../../shared/migrate';
+import { looksLikeAiVault } from '../../shared/ai-vault';
 import type { AttemptClock } from '../../shared/monty';
 import { mergeCloudState } from './merge';
 import { cloudEnabled, mobileCloud, mobileConnection, siteFetch } from '../services/cloud';
@@ -217,9 +218,15 @@ export async function removePdf(id: string) {
   }
 }
 export async function getToken(): Promise<string | null> {
-  return native
-    ? (await SecureStore.get()).value
-    : ((await (await browser()).get('private', 'token')) ?? null);
+  if (!native) return (await (await browser()).get('private', 'token')) ?? null;
+  try {
+    const value = (await SecureStore.get()).value;
+    // Recover from the old key collision: an AI vault stored in the token slot is not a
+    // pairing token, so ask the user to reconnect instead of sending the vault as auth.
+    return value && !looksLikeAiVault(value) ? value : null;
+  } catch {
+    return null;
+  }
 }
 export async function setToken(value: string) {
   if (native) await SecureStore.set({ value });

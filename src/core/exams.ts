@@ -23,7 +23,9 @@ export function createExamSet(
   perQuiz?: number | null,
   customization: QuizCustomization = defaultQuizCustomization,
 ): Exam[] {
-  const groups = splitItems(questions, parts, perQuiz);
+  const verified = questions.filter((q) => q.answerVerified !== false);
+  if (!verified.length) return [];
+  const groups = splitItems(verified, parts, perQuiz);
   return groups.map((group, i) => ({
     ...source,
     id: uid(),
@@ -42,7 +44,9 @@ export function mathsTests(
   attachmentId: string,
   name: string,
 ): Exam[] {
-  const q = [...bank.questions].sort((a, b) => a.number - b.number);
+  const q = bank.questions
+    .filter((item) => item.answerVerified !== false)
+    .sort((a, b) => a.number - b.number);
   return Array.from({ length: Math.ceil(q.length / 25) }, (_, i) => ({
     id: `${attachmentId}-test-${i + 1}`,
     folderId,
@@ -109,9 +113,12 @@ export function finishExam(test: Exam, bank: Bank): Exam {
   const d = test.draft;
   let correct = 0,
     wrong = 0,
-    unanswered = 0;
+    unanswered = 0,
+    scoredTotal = 0;
   for (const id of test.questionIds) {
     const q = bank.questions.find((q) => q.id === id);
+    if (q?.answerVerified === false) continue;
+    scoredTotal++;
     if (!d.answers[id]) unanswered++;
     else if (q?.answerId === d.answers[id]) correct++;
     else wrong++;
@@ -127,11 +134,32 @@ export function finishExam(test: Exam, bank: Bank): Exam {
       correct,
       wrong,
       unanswered,
-      total: test.questionIds.length,
+      total: scoredTotal,
       spent: d.clock.spent,
       elapsedMs: clockElapsed(d.clock),
     },
   };
+}
+export function scoredExamSummary(test: Exam, bank: Bank) {
+  if (!test.latest) return null;
+  const hasUnverified = test.questionIds.some(
+    (id) => bank.questions.find((q) => q.id === id)?.answerVerified === false,
+  );
+  if (!hasUnverified) return test.latest;
+  let correct = 0,
+    wrong = 0,
+    unanswered = 0,
+    total = 0;
+  for (const id of test.questionIds) {
+    const q = bank.questions.find((q) => q.id === id);
+    if (q?.answerVerified === false) continue;
+    total++;
+    const chosen = test.latest.answers[id];
+    if (!chosen) unanswered++;
+    else if (q?.answerId === chosen) correct++;
+    else wrong++;
+  }
+  return { ...test.latest, correct, wrong, unanswered, total };
 }
 export function advanceClock(
   clock: AttemptClock,

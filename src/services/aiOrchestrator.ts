@@ -34,11 +34,68 @@ export interface AgentStatusEvent {
   providerId?: ProviderId;
   agentLabel?: string;
   model?: string;
+  chain?: string[];
   phase: 'running' | 'retrying' | 'switched' | 'succeeded' | 'failed';
   message: string;
   attempt: number;
   maxAttempts: number;
   history: AgentAttemptLog[];
+}
+
+export interface LastSuccessfulAgent {
+  agentLabel: string;
+  model: string;
+  providerId?: ProviderId;
+}
+
+const LAST_AGENT_STORAGE_KEY = 'monty-last-ai-agent-v1';
+
+function isConcreteModelName(model?: string): model is string {
+  const trimmed = model?.trim();
+  return (
+    !!trimmed &&
+    !trimmed.includes('→') &&
+    trimmed !== 'choosing model' &&
+    trimmed !== 'cloud model'
+  );
+}
+
+export function getLastSuccessfulAgent(): LastSuccessfulAgent | null {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const raw = localStorage.getItem(LAST_AGENT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<LastSuccessfulAgent>;
+    if (typeof parsed.agentLabel === 'string' && parsed.agentLabel.trim() && isConcreteModelName(parsed.model)) {
+      return {
+        agentLabel: parsed.agentLabel.trim(),
+        model: parsed.model.trim(),
+        ...(parsed.providerId ? { providerId: parsed.providerId } : {}),
+      };
+    }
+  } catch {
+    /* Ignore storage errors in restricted environments. */
+  }
+  return null;
+}
+
+/** Strips vendor prefixes and `:free` tags and caps length for the compact header pill. */
+export function formatCompactModelName(model: string, maxLength = 14): string {
+  let clean = model.trim().replace(/:free$/i, '');
+  const slash = clean.lastIndexOf('/');
+  if (slash >= 0 && slash < clean.length - 1) {
+    clean = clean.slice(slash + 1);
+  }
+  if (clean.length <= maxLength) return clean;
+  return clean.slice(0, Math.max(1, maxLength - 1)).trimEnd() + '…';
+}
+
+export function getLatestAgentStatus(): AgentStatusEvent | null {
+  return latestStatus;
+}
+
+export function resetAgentStatusForTests(): void {
+  latestStatus = null;
 }
 
 export class AggregateAgentError extends Error {
@@ -62,6 +119,22 @@ export function subscribeAgentStatus(listener: (event: AgentStatusEvent) => void
 export function emitAgentStatus(event: AgentStatusEvent | null): void {
   latestStatus = event;
   if (!event) return;
+  if (event.phase === 'succeeded' && event.agentLabel?.trim() && isConcreteModelName(event.model)) {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(
+          LAST_AGENT_STORAGE_KEY,
+          JSON.stringify({
+            agentLabel: event.agentLabel.trim(),
+            model: event.model.trim(),
+            ...(event.providerId ? { providerId: event.providerId } : {}),
+          }),
+        );
+      }
+    } catch {
+      /* Ignore storage quota or privacy-mode errors. */
+    }
+  }
   for (const listener of statusListeners) listener(event);
 }
 
@@ -246,7 +319,7 @@ export async function runWithAgentFallback<T>(options: {
         .filter((h) => h.status === 'failed')
         .map((h) => `${h.agentLabel} (${h.model}): ${h.detail}`)
         .join(' | ')
-    : 'No active AI API keys configured.';
+    : 'No active AI key is configured. Add one in Settings → AI Agents, or connect this phone to use the cloud agents.';
   emitAgentStatus({
     active: false,
     taskLabel: options.taskLabel,

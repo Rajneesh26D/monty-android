@@ -3,11 +3,13 @@ import {
   accents,
   setAccent,
   setSurface,
+  setTheme,
   surfaces,
   useAppearance,
   type Accent,
   type Surface,
 } from '../services/appearance';
+import { themePresets } from '../tokens';
 
 const surfaceLabels: Record<Surface, string> = {
   amoled: 'AMOLED',
@@ -26,14 +28,47 @@ const accentLabels: Record<Accent, string> = {
 
 export function AppearanceSettings() {
   const appearance = useAppearance();
+  const preset = themePresets.find((item) => item.id === appearance.theme);
   return (
     <section className="panel appearance-panel">
       <div className="appearance-header">
         <h2>Appearance</h2>
         <span className="appearance-current-pill">
           {appearance.surface === 'light' ? <Sun size={14} /> : <Moon size={14} />}
-          {surfaceLabels[appearance.surface]} · {accentLabels[appearance.accent]}
+          {preset && preset.id !== 'default'
+            ? preset.name
+            : `${surfaceLabels[appearance.surface]} · ${accentLabels[appearance.accent]}`}
         </span>
+      </div>
+
+      <div className="theme-group">
+        <h3>Themes</h3>
+        <div className="theme-preset-grid" role="group" aria-label="Named themes">
+          {themePresets.map((item) => {
+            const selected = appearance.theme === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                data-theme-preset={item.id}
+                aria-pressed={selected}
+                className={'theme-preset' + (selected ? ' selected' : '')}
+                onClick={() => setTheme(item.id)}
+              >
+                <span className="theme-preset-swatches" aria-hidden="true">
+                  {item.swatches.map((color) => (
+                    <i key={color} style={{ background: color }} />
+                  ))}
+                </span>
+                <span className="theme-preset-name">
+                  {item.name}
+                  {selected && <Check size={13} strokeWidth={3} aria-hidden="true" />}
+                </span>
+                <small>{item.description}</small>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       <div className="theme-group">

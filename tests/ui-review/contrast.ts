@@ -1,5 +1,11 @@
 import { expect, type Page, type TestInfo } from '@playwright/test';
 export async function review(page: Page, info: TestInfo, name: string) {
+  await page.waitForFunction(() => {
+    const drawer = document.querySelector('dialog.workspace-drawer');
+    if (!drawer) return true;
+    if (drawer.classList.contains('is-closing')) return false;
+    return !(drawer.getAnimations?.() ?? []).some((anim) => anim.playState === 'running');
+  });
   const failures = await page.evaluate(() => {
     type RGBA = [number, number, number, number];
     const rgba = (s: string): RGBA => {
@@ -99,6 +105,54 @@ export async function review(page: Page, info: TestInfo, name: string) {
     contentType: 'application/json',
   });
   expect.soft(failures, name + ' contains low-contrast text').toEqual([]);
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 2);
-  expect.soft(overflow, name + ' has horizontal overflow').toBe(false);
+  const overflow = await page.evaluate(() => {
+    const edgeOffenders: { element: string; text: string; left: number; right: number; viewport: number }[] = [];
+    const scrollContainers = new Set<Element>();
+    for (const el of document.querySelectorAll('*')) {
+      const style = getComputedStyle(el);
+      if (
+        (style.overflowX === 'auto' || style.overflowX === 'scroll') &&
+        el.scrollWidth > el.clientWidth + 2
+      ) {
+        const box = el.getBoundingClientRect();
+        if (box.left >= -1 && box.right <= innerWidth + 1) {
+          scrollContainers.add(el);
+        }
+      }
+    }
+    for (const el of document.querySelectorAll('*')) {
+      if (el === document.documentElement || el === document.body) continue;
+      if (el.closest('script,style,option,dialog:not([open]),[aria-hidden=true],.sr-only')) continue;
+      const style = getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden') continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 1 || rect.height < 1) continue;
+      let opacity = 1;
+      for (let a: Element | null = el; a; a = a.parentElement) opacity *= Number(getComputedStyle(a).opacity);
+      if (opacity === 0) continue;
+      let insideScroller = false;
+      for (let p = el.parentElement; p; p = p.parentElement) {
+        if (scrollContainers.has(p)) {
+          insideScroller = true;
+          break;
+        }
+      }
+      if (insideScroller) continue;
+      if (rect.left < -1.5 || rect.right > innerWidth + 1.5) {
+        edgeOffenders.push({
+          element: el.tagName.toLowerCase() + (el.className ? '.' + String(el.className).trim().replace(/\s+/g, '.') : ''),
+          text: (el.textContent ?? '').trim().slice(0, 60),
+          left: Math.round(rect.left),
+          right: Math.round(rect.right),
+          viewport: innerWidth,
+        });
+      }
+    }
+    return {
+      scrollOverflow: document.documentElement.scrollWidth > innerWidth + 2,
+      edgeOffenders: edgeOffenders.slice(0, 10),
+    };
+  });
+  expect.soft(overflow.scrollOverflow, name + ' has horizontal scroll overflow').toBe(false);
+  expect.soft(overflow.edgeOffenders, name + ' has elements crossing viewport edges').toEqual([]);
 }

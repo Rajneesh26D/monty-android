@@ -20,6 +20,7 @@ export class ProviderCallError extends Error {
     public status: number | undefined,
     message: string,
     public kind: 'auth' | 'rate' | 'timeout' | 'output' | 'network' | 'provider' | 'not_found',
+    public rawText?: string,
   ) {
     super(message);
   }
@@ -40,12 +41,13 @@ const openRouterVisionIds = new Set<string>();
 
 const OPENROUTER_FREE_PRIORITY = [
   'nvidia/nemotron-3.5-super-vl:free',
-  'nvidia/nemotron-3-ultra-550b-a55b:free',
   'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
-  'nvidia/nemotron-3.5-lightning:free',
   'google/gemma-4-31b-it:free',
   'google/gemma-4-26b-a4b-it:free',
-  'recursive/flint-v1.0:free',
+  'particle-ai/particle-1:free',
+  'nvidia/nemotron-3-ultra-550b-a55b:free',
+  'nvidia/nemotron-3.5-lightning:free',
+  'recursive/flint-v1.1:free',
   'liquid/lfm-3-1.7b:free',
 ];
 
@@ -54,6 +56,7 @@ const OPENROUTER_FREE_VISION_FALLBACK = [
   'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
   'google/gemma-4-31b-it:free',
   'google/gemma-4-26b-a4b-it:free',
+  'particle-ai/particle-1:free',
 ];
 
 export function isOpenRouterModelVisionCapable(modelId: string): boolean {
@@ -77,31 +80,57 @@ async function httpPost(
 
   // On Android APK, CapacitorHttp bypasses WebView CORS limits natively.
   if (Capacitor.isNativePlatform()) {
-    const timer = new Promise<never>((_, reject) =>
-      setTimeout(
-        () => reject(new ProviderCallError(408, `Timed out after ${Math.round(timeoutMs / 1000)}s.`, 'timeout')),
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let onAbort: (() => void) | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () =>
+          reject(
+            new ProviderCallError(
+              408,
+              `Timed out after ${Math.round(timeoutMs / 1000)}s.`,
+              'timeout',
+            ),
+          ),
         timeoutMs,
-      ),
-    );
-    const req = CapacitorHttp.request({
-      url,
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...headers },
-      data: body,
-      connectTimeout: Math.min(20000, timeoutMs),
-      readTimeout: timeoutMs,
+      );
     });
-    const res = await Promise.race([req, timer]);
-    const text = typeof res.data === 'string' ? res.data : JSON.stringify(res.data ?? {});
-    let parsed: any = res.data;
-    if (typeof res.data === 'string') {
-      try {
-        parsed = JSON.parse(res.data);
-      } catch {
-        parsed = { raw: res.data };
+    // CapacitorHttp has no native abort/cancel call, so reject the logical request
+    // immediately on Pause and ignore any late response. This keeps Stop instant and
+    // prevents a paused import from continuing into the next page/batch.
+    const aborted = new Promise<never>((_, reject) => {
+      onAbort = () =>
+        reject(new ProviderCallError(undefined, 'Cancelled by user.', 'network'));
+      if (signal?.aborted) onAbort();
+      else signal?.addEventListener('abort', onAbort, { once: true });
+    });
+    try {
+      const res = await Promise.race([
+        CapacitorHttp.request({
+          url,
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...headers },
+          data: body,
+          connectTimeout: Math.min(20000, timeoutMs),
+          readTimeout: timeoutMs,
+        }),
+        timeout,
+        aborted,
+      ]);
+      const text = typeof res.data === 'string' ? res.data : JSON.stringify(res.data ?? {});
+      let parsed: any = res.data;
+      if (typeof res.data === 'string') {
+        try {
+          parsed = JSON.parse(res.data);
+        } catch {
+          parsed = { raw: res.data };
+        }
       }
+      return { status: res.status, data: parsed, text };
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (onAbort) signal?.removeEventListener('abort', onAbort);
     }
-    return { status: res.status, data: parsed, text };
   }
 
   const controller = new AbortController();
@@ -463,6 +492,7 @@ export async function invokeProviderOnce(options: {
       res.status,
       e instanceof Error ? e.message : 'Model returned invalid JSON.',
       'output',
+      rawText,
     );
   }
 }

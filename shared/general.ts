@@ -19,6 +19,8 @@ export const generalRequestSchema = z.object({
     .max(3),
 });
 export const generalOutputSchema = z.object({
+  provider: z.string().max(120).optional(),
+  model: z.string().max(200).optional(),
   study: z
     .array(
       z.object({

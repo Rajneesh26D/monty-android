@@ -40,9 +40,12 @@ export function WorkedSolution({
       <figcaption>PDF page {page}</figcaption>
     </figure>
   ));
+  const isSlideImage = (images !== null && images.length > 0) || !!question.solutionRegion;
   return (
     <div className="worked-solution">
-      <strong>Worked solution from the PDF</strong>
+      <strong>
+        {isSlideImage ? 'Original solution from the PDF' : 'Worked solution from the PDF'}
+      </strong>
       {images === null ? (
         <p role="status">Loading the original solution…</p>
       ) : images.length ? (

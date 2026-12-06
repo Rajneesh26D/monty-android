@@ -2,7 +2,11 @@ import { aiResponseSchema, discoverySchema, type ProcessRequest } from '../../sh
 import { getToken, setToken } from '../storage/repository';
 import { mobileCloud, mobileConnection, siteFetch } from './cloud';
 import { loadAiVault } from './aiKeys';
-import { runWithAgentFallback } from './aiOrchestrator';
+import {
+  runWithAgentFallback,
+  emitAgentStatus,
+  getLastSuccessfulAgent,
+} from './aiOrchestrator';
 import { PRIORITY, validateOutput } from '../../server/models';
 import { SYSTEM_PROMPT, DISCOVERY_PROMPT, ENRICH_PROMPT } from '../../server/prompt';
 import {
@@ -13,6 +17,67 @@ import {
 } from '../../shared/ai-validators';
 // Avoid newer AbortSignal static methods: Android 7-era WebViews only have
 // AbortController and abort events. Always release the timer and listener.
+const CLOUD_AGENT_CHAIN = ['Gemini', 'InferX', 'OpenRouter'];
+
+function emitCloudPhaseStatus(options: {
+  taskLabel: string;
+  phase: 'running' | 'succeeded' | 'failed';
+  provider?: string;
+  model?: string;
+  error?: unknown;
+}) {
+  const last = getLastSuccessfulAgent();
+  if (options.phase === 'succeeded') {
+    const agentLabel = options.provider ? `Cloud ${options.provider}` : 'Cloud';
+    const model = options.model?.trim() || last?.model || 'cloud model';
+    emitAgentStatus({
+      active: false,
+      taskLabel: options.taskLabel,
+      providerId: cloudProviderId(options.provider),
+      agentLabel,
+      model,
+      phase: 'succeeded',
+      message: options.model ? `${agentLabel} (${options.model}) finished` : `${agentLabel} finished`,
+      attempt: 1,
+      maxAttempts: 1,
+      history: [
+        {
+          agentLabel,
+          providerId: cloudProviderId(options.provider),
+          model,
+          attempt: 1,
+          status: 'ok',
+          detail: 'Shared cloud agents',
+        },
+      ],
+    });
+    return;
+  }
+  emitAgentStatus({
+    active: options.phase === 'running',
+    taskLabel: options.taskLabel,
+    providerId: last?.providerId,
+    agentLabel: last?.agentLabel ?? 'Cloud',
+    model: last?.model ?? 'choosing model',
+    chain: CLOUD_AGENT_CHAIN,
+    phase: options.phase,
+    message:
+      options.phase === 'running'
+        ? 'Trying the shared cloud agents…'
+        : options.error instanceof Error
+          ? options.error.message
+          : 'The shared cloud agents could not finish.',
+    attempt: 1,
+    maxAttempts: 3,
+    history: [],
+  });
+}
+
+function cloudProviderId(name?: string): 'gemini' | 'inferx' | 'openrouter' {
+  if (name === 'Gemini') return 'gemini';
+  if (name === 'InferX') return 'inferx';
+  return 'openrouter';
+}
 async function request(
   url: string,
   body: unknown,
@@ -192,10 +257,45 @@ export async function extractGeneral(
     );
   }
   try {
-    const json = await request('/api/extract', payload, {}, 180000, signal);
+    // The shared backend's /api/extract prompt is fixed, so carry user instructions in
+    // the first page's text. This also works with older deployed backends that do not
+    // know about customPrompt.
+    emitCloudPhaseStatus({
+      taskLabel: `Extract ${payload.area} content`,
+      phase: 'running',
+    });
+    const cloudPayload = customPrompt?.trim()
+      ? {
+          ...payload,
+          pages: payload.pages.map((page, index) =>
+            index === 0
+              ? {
+                  ...page,
+                  text: `USER CUSTOM INSTRUCTIONS:\n${customPrompt.trim()}\n\n${page.text}`.slice(
+                    0,
+                    30000,
+                  ),
+                }
+              : page,
+          ),
+        }
+      : payload;
+    const json = await request('/api/extract', cloudPayload, {}, 180000, signal);
     const { generalOutputSchema } = await import('../../shared/general');
-    return generalOutputSchema.parse(json);
+    const parsed = generalOutputSchema.parse(json);
+    emitCloudPhaseStatus({
+      taskLabel: `Extract ${payload.area} content`,
+      phase: 'succeeded',
+      provider: parsed.provider,
+      model: parsed.model,
+    });
+    return parsed;
   } catch (backendError) {
+    emitCloudPhaseStatus({
+      taskLabel: `Extract ${payload.area} content`,
+      phase: 'failed',
+      error: backendError,
+    });
     throw localError ?? backendError;
   }
 }
@@ -233,10 +333,26 @@ export async function extractMaths(
     throw localError ?? new Error('All cloud and local AI agents are retired. Reactivate an agent in AI Agents Dashboard.');
   }
   try {
+    emitCloudPhaseStatus({
+      taskLabel: 'Recover maths questions',
+      phase: 'running',
+    });
     const json = await request('/api/extract', input, {}, 150000, signal);
     const { mathsOutputSchema } = await import('../../shared/maths-extraction');
-    return mathsOutputSchema.parse(json);
+    const parsed = mathsOutputSchema.parse(json);
+    emitCloudPhaseStatus({
+      taskLabel: 'Recover maths questions',
+      phase: 'succeeded',
+      provider: parsed.provider,
+      model: parsed.model,
+    });
+    return parsed;
   } catch (backendError) {
+    emitCloudPhaseStatus({
+      taskLabel: 'Recover maths questions',
+      phase: 'failed',
+      error: backendError,
+    });
     throw localError ?? backendError;
   }
 }

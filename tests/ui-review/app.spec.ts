@@ -521,6 +521,157 @@ test('phone layout handles 135% font scale without horizontal overflow', async (
   await review(page, info, 'vocab-large-font');
 });
 
+for (const width of [393, 320]) {
+  test(`phone layout at ${width}px and 135% font avoids overflow across Practice, answer note, Quiz, Notes, and Settings`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width, height: 844 });
+    await prepare(page, { surface: 'obsidian', accent: 'blue' }, 'paper', true, true);
+    await page.evaluate(async () => {
+      localStorage.setItem(
+        'monty-last-ai-agent-v1',
+        JSON.stringify({ agentLabel: 'Cloud Gemini', model: 'gemini-2.5-flash' }),
+      );
+      const brokenBank = {
+        version: 1,
+        id: 'qa-broken-bank',
+        kind: 'general',
+        questions: [
+          {
+            id: 'qa-broken-q1',
+            number: 7,
+            stem: 'A sum amounts to Rs 2,520.50 in two years at simple interest. What is the compound interest on the same sum with long bilingual explanatory stem text?',
+            options: [
+              { id: '0', label: 'A', text: '2,120.50 b) 2,520.50' },
+              { id: '1', label: 'B', text: '2,322.50 d) 2,320.50' },
+            ],
+            answerId: '0',
+            page: 7,
+            origin: 'pdf',
+            answerOrigin: 'pdf',
+            explanation: 'Extracted directly from slide box. Open slide view if handwritten notes are attached.',
+            sourceSolution: { text: 'See slide box 7 on PDF page 7.', pages: [7] },
+            questionRegion: { page: 7, bounds: [0.02, 0.02, 0.48, 0.48] },
+            solutionRegion: { page: 7, bounds: [0.02, 0.02, 0.48, 0.48] },
+          },
+          {
+            id: 'qa-verified-q2',
+            number: 8,
+            stem: 'Verified question from the same deck',
+            options: [
+              { id: '0', label: 'A', text: '100' },
+              { id: '1', label: 'B', text: '200' },
+            ],
+            answerId: '1',
+            page: 8,
+            origin: 'pdf',
+            answerOrigin: 'pdf',
+            answerVerified: true,
+            explanation: 'Answer key says B.',
+          },
+        ],
+        study: [],
+        warnings: ['Slides 1–4: used offline box fallback (Gemini rate limited).'],
+      };
+      const open = (name: string) =>
+        new Promise<IDBDatabase>((resolve, reject) => {
+          const r = indexedDB.open(name, 1);
+          r.onsuccess = () => resolve(r.result);
+          r.onerror = () => reject(r.error);
+        });
+      const db = await open('vocabmaster');
+      const state = await new Promise<any>((resolve, reject) => {
+        const tx = db.transaction('state', 'readonly');
+        const req = tx.objectStore('state').get('current');
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      state.monty.attachments['qa-long-pdf'] = {
+        id: 'qa-long-pdf',
+        folderId: 'qa-maths',
+        name: 'CONCEPT_PDF_Compound_Interest_Class_Notes_Super_Long_Filename_2026_Final_Edition',
+        mime: 'application/pdf',
+        kind: 'practice',
+        createdAt: 2,
+        size: 500,
+        pinned: false,
+        count: 2,
+        status: 'review',
+        error: 'Slides 1–4: used offline box fallback (Rate limit reached on shared agent).',
+        bankId: 'qa-broken-bank',
+      };
+      state.monty.banks['qa-broken-bank'] = {
+        id: 'qa-broken-bank',
+        kind: 'general',
+        count: 2,
+        studyCount: 0,
+      };
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction('state', 'readwrite');
+        tx.objectStore('state').put(state, 'current');
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+      const assets = await open('monty-assets');
+      await new Promise<void>((resolve, reject) => {
+        const tx = assets.transaction('files', 'readwrite');
+        tx.objectStore('files').put(
+          { bytes: new TextEncoder().encode(JSON.stringify(brokenBank)), mime: 'application/json' },
+          'qa-broken-bank',
+        );
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      assets.close();
+    });
+
+    await page.reload();
+    await page.addStyleTag({ content: 'html { font-size: 135% !important; }' });
+
+    // Header AI chip never shows fallback chain and has no popover.
+    await expect(page.locator('.agent-model-popover')).toHaveCount(0);
+    const chipText = await page.locator('.agent-model-chip').textContent();
+    expect(chipText).toContain('gemini-2.5-fl');
+    expect(chipText).not.toContain('→');
+
+    await page.getByRole('button', { name: 'Maths', exact: false }).first().click();
+    await page.getByRole('button', { name: /^QA Maths/ }).click();
+    await page.locator('.folder-nav').getByRole('button', { name: 'Practice', exact: true }).click();
+    await review(page, info, `practice-list-${width}-135`);
+
+    // Open the migrated bank and verify split options + unverified answer note.
+    await page
+      .locator('.document-card')
+      .filter({ hasText: 'CONCEPT_PDF_Compound_Interest' })
+      .getByRole('button', { name: 'Practice', exact: true })
+      .click();
+    await expect(page.getByRole('radio', { name: /2,120\.50/ })).toBeVisible();
+    await expect(page.getByRole('radio', { name: /2,520\.50/ })).toBeVisible();
+    await expect(page.getByRole('radio', { name: /2,322\.50/ })).toBeVisible();
+    await expect(page.getByRole('radio', { name: /2,320\.50/ })).toBeVisible();
+    await page.getByRole('radio', { name: /2,520\.50/ }).click();
+    await expect(page.locator('.answer-note')).toContainText("The answer isn't marked in this PDF.");
+    await expect(page.locator('.mcq-options')).not.toContainText('Correct answer');
+    await review(page, info, `practice-answer-note-${width}-135`);
+
+    await page.locator('.folder-nav').getByRole('button', { name: 'Tests', exact: true }).click();
+    await page.getByRole('checkbox', { name: /CONCEPT_PDF_Compound_Interest/ }).check();
+    await expect(page.getByText(/excluded from scored tests/i)).toBeVisible();
+    await review(page, info, `quiz-${width}-135`);
+
+    await page.locator('.folder-nav').getByRole('button', { name: 'Notes', exact: true }).click();
+    await review(page, info, `notes-${width}-135`);
+
+    await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
+    await page
+      .getByRole('dialog', { name: 'Menu', exact: true })
+      .getByRole('button', { name: 'Settings', exact: true })
+      .click();
+    await review(page, info, `settings-${width}-135`);
+  });
+}
+
 test('Settings AI providers dropdown search and extraction prompt sheet pass layout checks', async ({
   page,
 }, info) => {
@@ -536,4 +687,66 @@ test('Settings AI providers dropdown search and extraction prompt sheet pass lay
   await expect(page.getByRole('option', { name: /SuperGrok/ })).toBeVisible();
   await page.getByRole('option', { name: /SuperGrok/ }).click();
   await review(page, info, 'settings-ai-providers');
+});
+
+test('imports a quiz file into the Quiz tab and starts it', async ({ page }) => {
+  await prepare(page, { mode: 'dark', color: 'red' });
+  await page.getByRole('button', { name: 'Maths', exact: false }).first().click();
+  await page.getByRole('button', { name: /^QA Maths/ }).click();
+  await page.locator('.folder-nav').getByRole('button', { name: 'Tests', exact: true }).click();
+  await page.locator('input[type=file][accept*=".json"]').setInputFiles({
+    name: 'imported grammar.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(
+      JSON.stringify([
+        {
+          question: 'Which word is a pronoun?',
+          options: ['Table', 'She', 'Quickly', 'Blue'],
+          answer: 'B',
+        },
+      ]),
+    ),
+  });
+  const imported = page.locator('.test-card').filter({
+    has: page.getByRole('heading', { name: 'imported grammar', exact: true }),
+  });
+  await expect(imported).toBeVisible();
+  await expect(imported.getByText('1 questions', { exact: false })).toBeVisible();
+  await imported.getByRole('button', { name: 'Start test', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Which word is a pronoun?' })).toBeVisible();
+  await expect(page.getByRole('radio', { name: /She/ })).toBeVisible();
+});
+
+test('adds image flashcards and navigates the slide viewer', async ({ page }) => {
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=',
+    'base64',
+  );
+  await prepare(page, { surface: 'obsidian', accent: 'blue' });
+  await page.getByRole('button', { name: 'Maths', exact: false }).first().click();
+  await page.getByRole('button', { name: /^QA Maths/ }).click();
+  await page.getByRole('button', { name: 'Notes', exact: true }).click();
+  await page.getByRole('button', { name: 'Flashcards', exact: true }).click();
+  await page.locator('input[type=file][accept="image/*"]').setInputFiles([
+    { name: 'Card one.png', mimeType: 'image/png', buffer: png },
+    { name: 'Card two.png', mimeType: 'image/png', buffer: png },
+  ]);
+  await page.getByRole('button', { name: 'Open Card one.png' }).click();
+  const viewer = page.locator('dialog.flashcard-viewer');
+  await expect(viewer.getByRole('img', { name: 'Card one.png' })).toBeVisible();
+  await viewer.getByRole('button', { name: 'Zoom in' }).click();
+  await viewer.getByRole('button', { name: 'Reset zoom to fit' }).click();
+  await viewer.getByRole('button', { name: /Next/ }).click();
+  await expect(viewer.getByRole('img', { name: 'Card two.png' })).toBeVisible();
+  await viewer.getByRole('button', { name: /Previous/ }).click();
+  await expect(viewer.getByRole('img', { name: 'Card one.png' })).toBeVisible();
+  await viewer.getByRole('button', { name: 'Close flashcards' }).click();
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'What shall we study?' })).toBeVisible();
+  await page.getByRole('button', { name: 'Maths', exact: false }).first().click();
+  await page.getByRole('button', { name: /^QA Maths/ }).click();
+  await page.getByRole('button', { name: 'Notes', exact: true }).click();
+  await page.getByRole('button', { name: 'Flashcards', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Open Card one.png' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Open Card two.png' })).toBeVisible();
 });

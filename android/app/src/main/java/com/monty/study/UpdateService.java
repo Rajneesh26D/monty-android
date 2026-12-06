@@ -188,6 +188,43 @@ final class UpdateService {
         }
         throw new IOException("Android's system package installer is unavailable. Enable it in Android Settings and retry");
     }
+    /** Streams the verified APK through a real PackageInstaller session. */
+    static void installWithSession(Activity activity, File file) throws Exception {
+        if (Build.VERSION.SDK_INT >= 26 && !activity.getPackageManager().canRequestPackageInstalls())
+            throw new IOException("Allow Monty to install updates in Android settings, then retry.");
+        PackageInstaller installer = activity.getPackageManager().getPackageInstaller();
+        for (PackageInstaller.SessionInfo old : installer.getMySessions()) {
+            if (activity.getPackageName().equals(old.getAppPackageName()))
+                try { installer.abandonSession(old.getSessionId()); } catch (Exception ignored) {}
+        }
+        PackageInstaller.SessionParams params =
+            new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+        if (Build.VERSION.SDK_INT >= 31)
+            params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED);
+        params.setAppPackageName(activity.getPackageName());
+        params.setSize(file.length());
+        int sessionId = installer.createSession(params);
+        try (PackageInstaller.Session session = installer.openSession(sessionId)) {
+            try (InputStream in = new FileInputStream(file);
+                 OutputStream out = session.openWrite("base.apk", 0, file.length())) {
+                byte[] buffer = new byte[65536];
+                int n;
+                while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+                session.fsync(out);
+            }
+            Intent callback = new Intent(activity, UpdateInstallReceiver.class)
+                .setAction(UpdateInstallReceiver.ACTION_INSTALL_STATUS);
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT
+                | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
+            PendingIntent pending = PendingIntent.getBroadcast(activity, sessionId, callback, flags);
+            session.commit(pending.getIntentSender());
+        }
+        prefs(activity).edit()
+            .putLong("installVersion", installedCode(activity))
+            .putString("updateStage", "installing")
+            .putString("installMessage", "Android is installing the verified update. Your study data is kept.")
+            .apply();
+    }
     static void launchInstaller(Activity activity,Intent intent)throws Exception {
         prefs(activity).edit().putLong("installVersion",installedCode(activity))
             .putString("installMessage","Android's installer is open. Confirm Update to finish; your study data is retained.").apply();

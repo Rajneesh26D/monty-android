@@ -31,15 +31,16 @@ import {
   BarChart3,
   Wand2,
   Download,
+  Upload,
 } from 'lucide-react';
 import type { State } from '../../shared/types';
 import { uid } from '../../shared/types';
 import type { Folder, Attachment, Bank, Exam, MCQ, StudyItem } from '../../shared/monty';
 import type { Commit } from '../services/importer';
-import { addPractice, importPractice, readBank, saveBank } from '../services/workspace';
+import { addPractice, addImportedQuiz, importPractice, readBank, saveBank } from '../services/workspace';
 import { downloadSavedFile, readAttachment, removeAttachment } from '../storage/repository';
 import { pdfName } from '../services/openPdf';
-import { startExam, time, createExamSet } from '../core/exams';
+import { startExam, time, createExamSet, scoredExamSummary } from '../core/exams';
 import { NotesPanel } from './NotesPanel';
 import { usePdfViewer } from './FileViewer';
 import { MCQView } from './MCQView';
@@ -95,10 +96,13 @@ export function StudyFolder({
     key: string;
     questions: MCQ[];
     study: StudyItem[];
+    unverifiedCount: number;
     error?: string;
   } | null>(null);
   const controller = useRef<AbortController | null>(null),
-    upload = useRef<HTMLInputElement>(null);
+    upload = useRef<HTMLInputElement>(null),
+    quizUpload = useRef<HTMLInputElement>(null);
+  const [importingQuiz, setImportingQuiz] = useState(false);
   const w = state.monty!,
     math = folder.area === 'maths';
   const files = Object.values(w.attachments)
@@ -285,7 +289,7 @@ export function StudyFolder({
     let cancelled = false;
     const load = async () => {
       const source = JSON.parse(quizSourceKey) as { bookmarks?: string[]; banks?: string[] };
-      let questions: MCQ[] = [],
+      let allQuestions: MCQ[] = [],
         study: StudyItem[] = [];
       if (source.bookmarks) {
         const bankIds = [...new Set(source.bookmarks.map((ref) => ref.split('|')[0]))];
@@ -295,14 +299,16 @@ export function StudyFolder({
         for (const ref of source.bookmarks) {
           const [id, , key] = ref.split('|');
           const q = banks.get(id)?.questions.find((q) => q.id === key);
-          if (q) questions.push(q);
+          if (q) allQuestions.push(q);
         }
       } else {
         const banks = await Promise.all((source.banks ?? []).map(readBank));
-        questions = banks.flatMap((b) => b.questions);
+        allQuestions = banks.flatMap((b) => b.questions);
         study = banks.flatMap((b) => b.study);
       }
-      if (!cancelled) setQuizSource({ key: quizSourceKey, questions, study });
+      const questions = allQuestions.filter((q) => q.answerVerified !== false);
+      const unverifiedCount = allQuestions.length - questions.length;
+      if (!cancelled) setQuizSource({ key: quizSourceKey, questions, study, unverifiedCount });
     };
     void load().catch((error) => {
       if (!cancelled)
@@ -310,6 +316,7 @@ export function StudyFolder({
           key: quizSourceKey,
           questions: [],
           study: [],
+          unverifiedCount: 0,
           error: error instanceof Error ? error.message : 'Could not load the selected questions.',
         });
     });
@@ -530,6 +537,7 @@ export function StudyFolder({
   }
   if (result?.latest) {
     if (!bank || bank.id !== result.bankId) return <p>Opening result…</p>;
+    const summary = scoredExamSummary(result, bank) ?? result.latest;
     return analysis ? (
       <ExamAnalysis
         key={result.id}
@@ -552,10 +560,11 @@ export function StudyFolder({
         </button>
         <ResultSummaryCard
           title={result.name}
-          correct={result.latest.correct}
-          wrong={result.latest.wrong}
-          unanswered={result.latest.unanswered}
-          total={result.latest.total}
+          correct={summary.correct}
+          wrong={summary.wrong}
+          unanswered={summary.unanswered}
+          total={summary.total}
+          subtitle={summary.total === 0 ? 'Unverified PDF questions are not scored' : undefined}
           elapsedText={time(result.latest.elapsedMs)}
         />
         <button
@@ -927,12 +936,41 @@ export function StudyFolder({
           <>
             <div className="page-heading">
               <h1>{math ? 'Tests' : 'Quiz'}</h1>
-              {math && (
-                <button className="secondary" onClick={() => setMathSaved(true)}>
-                  <Bookmark size={15} /> Test bookmarks
+              <div className="page-heading-actions">
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={importingQuiz}
+                  onClick={() => quizUpload.current?.click()}
+                >
+                  <Upload size={15} /> {importingQuiz ? 'Importing…' : 'Import quiz'}
                 </button>
-              )}
+                {math && (
+                  <button className="secondary" onClick={() => setMathSaved(true)}>
+                    <Bookmark size={15} /> Test bookmarks
+                  </button>
+                )}
+              </div>
             </div>
+            <input
+              ref={quizUpload}
+              hidden
+              type="file"
+              accept=".json,.md,.markdown,.html,.htm,.txt,application/json,application/octet-stream,text/plain,text/markdown,text/html"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = '';
+                if (!file) return;
+                setImportingQuiz(true);
+                void act(async () => {
+                  const result = await addImportedQuiz(file, folder.id, commit);
+                  notify(
+                    `${result.name}: ${result.count} question${result.count === 1 ? '' : 's'} imported.`,
+                  );
+                  if (result.warnings.length) notify(result.warnings[0]);
+                }).finally(() => setImportingQuiz(false));
+              }}
+            />
             <>
               <section className="panel quiz-setup">
                 <h2>New test</h2>
@@ -981,6 +1019,14 @@ export function StudyFolder({
                   </div>
                 )}
                 {readyQuizSource?.error && <p role="alert">{readyQuizSource.error}</p>}
+                {readyQuizSource && readyQuizSource.unverifiedCount > 0 && (
+                  <p className="notice">
+                    {readyQuizSource.unverifiedCount} question
+                    {readyQuizSource.unverifiedCount === 1 ? ' has' : 's have'} no verified answer
+                    and {readyQuizSource.unverifiedCount === 1 ? 'is' : 'are'} excluded from scored
+                    tests (still available in Practice).
+                  </p>
+                )}
                 <QuestionSelection
                   total={availableQuestions}
                   value={questionSelection}

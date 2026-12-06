@@ -5,6 +5,7 @@ import { runCustomJsonAi } from '../../services/api';
 import { AggregateAgentError } from '../../services/aiOrchestrator';
 import { loadAiVault } from '../../services/aiKeys';
 import type { PageData } from '../parser';
+import { normaliseQuestionOptions } from '../optionSplit';
 import { readingText } from '../readingText';
 import type { openPdf } from '../reader';
 import { readJob, saveJob } from '../../storage/repository';
@@ -55,9 +56,11 @@ const regionAwareOutputSchema = z.object({
         correctIndex: z
           .union([z.number(), z.string(), z.null(), z.undefined()])
           .transform((v) => {
+            if (v == null || v === '') return undefined;
             const n = Number(v);
-            return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0;
-          }),
+            return Number.isFinite(n) && n >= 0 ? Math.floor(n) : undefined;
+          })
+          .optional(),
         page: z.coerce.number().int().positive().catch(1),
         explanation: safeStr(4000),
         solutionText: z
@@ -241,14 +244,16 @@ Return strict JSON: {"study":[{"title":"...","text":"...","hindi":"","page":1,"b
     }
 
     for (const q of result.questions) {
-      const answerIdx = Math.min(Math.max(0, q.correctIndex), q.options.length - 1);
+      const hasVerifiedAnswer = q.correctIndex != null;
+      const split = normaliseQuestionOptions(q.options, q.correctIndex ?? 0);
+      const answerIdx = Math.min(Math.max(0, split.correctIndex), split.options.length - 1);
       questions.push({
         id: `${bankId}-q${questions.length + 1}`,
         number: questions.length + 1,
         stem: q.stem,
         meaningHi: '',
         passage: q.passage,
-        options: q.options.map((text, idx) => ({
+        options: split.options.map((text, idx) => ({
           id: String(idx),
           label: String.fromCharCode(65 + idx),
           text,
@@ -258,9 +263,10 @@ Return strict JSON: {"study":[{"title":"...","text":"...","hindi":"","page":1,"b
         pages: [q.page],
         origin: 'pdf',
         answerOrigin: 'ai',
+        answerVerified: hasVerifiedAnswer,
         evidence: q.stem.slice(0, 140),
-        explanation: q.explanation,
-        ...(q.solutionText
+        explanation: hasVerifiedAnswer ? q.explanation : '',
+        ...(hasVerifiedAnswer && q.solutionText
           ? { sourceSolution: { text: q.solutionText, pages: [q.page] } }
           : {}),
         ...(captureVisualCrops && q.questionBounds

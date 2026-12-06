@@ -8,6 +8,7 @@ import { extractMaths } from './api';
 import { AggregateAgentError } from './aiOrchestrator';
 import type { openPdf } from '../pdf/reader';
 import type { Progress } from './importer';
+import { normaliseQuestionOptions } from '../pdf/optionSplit';
 const reference = (q: { number: number; part?: string; sourcePart?: string }) =>
   `${q.number}-${q.part ?? q.sourcePart ?? ''}`;
 export async function recoverMaths(
@@ -59,6 +60,10 @@ export async function recoverMaths(
     for (const q of result.questions) {
       const id = `${bank.id}-q${q.number}${q.part ? '-' + q.part : ''}`;
       if (original.has(id)) continue;
+      const split = normaliseQuestionOptions(
+        q.options,
+        /^[A-H]$/i.test(q.answerId) ? q.answerId.toUpperCase().charCodeAt(0) - 65 : 0,
+      );
       collected.set(id, {
         id,
         number: q.number,
@@ -66,17 +71,18 @@ export async function recoverMaths(
         stem: q.part ? `(${q.part}) ${q.stem}` : q.stem,
         meaningHi: '',
         passage: q.passage || '',
-        options: q.options.map((text, i) => ({
+        options: split.options.map((text, i) => ({
           id: String.fromCharCode(65 + i),
           label: String.fromCharCode(65 + i),
           text,
         })),
-        answerId: q.answerId,
+        answerId: String.fromCharCode(65 + split.correctIndex),
         page: q.page,
         pages: options.fragments?.find((f) => f.number === q.number && f.part === q.part)
           ?.pages ?? [q.page],
         origin: 'pdf',
         answerOrigin: q.answerOrigin,
+        answerVerified: true,
         evidence: q.evidence,
         explanation: q.explanation,
         sourceSolution: options.solutions?.get(q.number) ?? q.sourceSolution,

@@ -203,7 +203,20 @@ export async function mathsAI(
     }
   }
   const unresolved = input.targets.length ? remaining() : unknownUnresolved;
-  const result: MathsOutput = { questions: [...collected.values()], unresolved, diagnostics };
+  const used = diagnostics.filter((d) => d.outcome === 'success').at(-1)?.provider;
+  const metadata = used
+    ? used.startsWith('OpenRouter ')
+      ? { provider: 'OpenRouter', model: used.slice('OpenRouter '.length) }
+      : used.startsWith('InferX')
+        ? { provider: 'InferX', model: 'deepseek-v4.1-flash-1017-basic' }
+        : { provider: 'Gemini', model: 'gemini-flash-latest' }
+    : {};
+  const result: MathsOutput = {
+    questions: [...collected.values()],
+    unresolved,
+    diagnostics,
+    ...metadata,
+  };
   for (const d of diagnostics)
     console.info('Question recovery provider', {
       provider: d.provider,
