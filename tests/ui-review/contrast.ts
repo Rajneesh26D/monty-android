@@ -1,5 +1,11 @@
 import { expect, type Page, type TestInfo } from '@playwright/test';
 export async function review(page: Page, info: TestInfo, name: string) {
+  await page.waitForFunction(() => {
+    const drawer = document.querySelector('dialog.workspace-drawer');
+    if (!drawer) return true;
+    if (drawer.classList.contains('is-closing')) return false;
+    return !(drawer.getAnimations?.() ?? []).some((anim) => anim.playState === 'running');
+  });
   const failures = await page.evaluate(() => {
     type RGBA = [number, number, number, number];
     const rgba = (s: string): RGBA => {
