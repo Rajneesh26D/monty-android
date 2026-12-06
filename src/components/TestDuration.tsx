@@ -1,10 +1,12 @@
 import { QuizOrderControls } from './QuizOrderControls';
 import { defaultQuizCustomization, type QuizCustomization } from '../../shared/quiz-customization';
-export type TestSetup = QuizCustomization & { minutes: number };
 import { useEffect, useRef, useState } from 'react';
-import { Clock3, X } from 'lucide-react';
+import { BookCheck, Clock3, Sparkles, X } from 'lucide-react';
 import { DEFAULT_TIMER_MINUTES, MAX_TIMER_MINUTES } from '../../shared/monty';
 import { BottomSheet } from './BottomSheet';
+
+export type TestMode = 'test' | 'quiz';
+export type TestSetup = QuizCustomization & { minutes: number; mode: TestMode };
 
 export function useTestSetup() {
   const [request, setRequest] = useState<{
@@ -13,7 +15,9 @@ export function useTestSetup() {
     count: number;
     saveOnly: boolean;
     initialMinutes: number;
+    initialMode: TestMode;
   } | null>(null);
+  const [mode, setMode] = useState<TestMode>('test');
   const [minutes, setMinutes] = useState(String(DEFAULT_TIMER_MINUTES));
   const [customization, setCustomization] = useState<QuizCustomization>(defaultQuizCustomization);
   const resolver = useRef<((value: TestSetup | null) => void) | null>(null);
@@ -38,11 +42,13 @@ export function useTestSetup() {
     initial: QuizCustomization = defaultQuizCustomization,
     saveOnly = false,
     initialMinutes = DEFAULT_TIMER_MINUTES,
+    initialMode: TestMode = 'test',
   ): Promise<TestSetup | null> {
     resolver.current?.(null);
-    setMinutes(String(initialMinutes));
+    setMode(initialMode);
+    setMinutes(String(initialMode === 'quiz' ? 0 : initialMinutes));
     setCustomization({ ...initial });
-    setRequest({ name, reattempt, count, saveOnly, initialMinutes });
+    setRequest({ name, reattempt, count, saveOnly, initialMinutes, initialMode });
     return new Promise((resolve) => {
       resolver.current = resolve;
     });
@@ -59,12 +65,16 @@ export function useTestSetup() {
         <form
           onSubmit={(event) => {
             event.preventDefault();
+            if (mode === 'quiz') {
+              close({ minutes: 0, mode: 'quiz', ...customization });
+              return;
+            }
             const value = Number(minutes);
             if (
               minutes === '0' ||
               (Number.isInteger(value) && value >= 1 && value <= MAX_TIMER_MINUTES)
             )
-              close({ minutes: value, ...customization });
+              close({ minutes: value, mode: 'test', ...customization });
           }}
         >
           <div className="card-heading">
@@ -82,46 +92,83 @@ export function useTestSetup() {
           </div>
           <h2 id="timer-title">
             {request.saveOnly
-              ? 'Save your test'
+              ? 'Configure quiz or test'
               : request.reattempt
-                ? 'Set your reattempt timer'
-                : 'Set your test timer'}
+                ? 'Choose mode & timer'
+                : 'Start quiz or test'}
           </h2>
           <p className="muted timer-test-name">{request.name}</p>
-          <p>
-            {request.initialMinutes === 0
-              ? 'Untimed by default, or choose a time limit.'
-              : `Default is ${request.initialMinutes} minutes, or choose the time you need.`}
-          </p>
-          <div className="timer-presets" aria-label="Suggested durations">
-            {[5, 15, 30, 60, 0].map((value) => (
-              <button
-                type="button"
-                key={value}
-                aria-pressed={Number(minutes) === value}
-                className={Number(minutes) === value ? 'selected' : ''}
-                onClick={() => setMinutes(String(value))}
-              >
-                {value === 0 ? 'No timer' : `${value} min`}
-              </button>
-            ))}
+
+          <div className="segmented full" role="radiogroup" aria-label="Session mode">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={mode === 'test'}
+              className={mode === 'test' ? 'selected' : ''}
+              onClick={() => {
+                setMode('test');
+                if (minutes === '0' && request.initialMinutes > 0) {
+                  setMinutes(String(request.initialMinutes));
+                }
+              }}
+            >
+              <BookCheck size={15} /> Test Mode
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={mode === 'quiz'}
+              className={mode === 'quiz' ? 'selected' : ''}
+              onClick={() => setMode('quiz')}
+            >
+              <Sparkles size={15} /> Quiz Mode
+            </button>
           </div>
-          {minutes !== '0' && (
-            <label className="field">
-              Duration in minutes
-              <input
-                autoFocus
-                required
-                type="number"
-                inputMode="numeric"
-                min={1}
-                max={MAX_TIMER_MINUTES}
-                step={1}
-                value={minutes}
-                onChange={(event) => setMinutes(event.target.value)}
-              />
-            </label>
+
+          {mode === 'quiz' ? (
+            <p className="muted">
+              Quiz Mode reveals the correct answer, explanation, and images immediately when you
+              tap an option. No timer and no score recorded.
+            </p>
+          ) : (
+            <>
+              <p>
+                {request.initialMinutes === 0
+                  ? 'Untimed by default, or choose a time limit.'
+                  : `Default is ${request.initialMinutes} minutes, or choose the time you need.`}
+              </p>
+              <div className="timer-presets" aria-label="Suggested durations">
+                {[5, 15, 30, 60, 0].map((value) => (
+                  <button
+                    type="button"
+                    key={value}
+                    aria-pressed={Number(minutes) === value}
+                    className={Number(minutes) === value ? 'selected' : ''}
+                    onClick={() => setMinutes(String(value))}
+                  >
+                    {value === 0 ? 'No timer' : `${value} min`}
+                  </button>
+                ))}
+              </div>
+              {minutes !== '0' && (
+                <label className="field">
+                  Duration in minutes
+                  <input
+                    autoFocus
+                    required
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    max={MAX_TIMER_MINUTES}
+                    step={1}
+                    value={minutes}
+                    onChange={(event) => setMinutes(event.target.value)}
+                  />
+                </label>
+              )}
+            </>
           )}
+
           <QuizOrderControls value={customization} onChange={setCustomization} />
           {request.count > 1 && (
             <p className="muted">
@@ -135,10 +182,16 @@ export function useTestSetup() {
             </button>
             <button type="submit" className="primary">
               {request.saveOnly
-                ? 'Create test'
+                ? mode === 'quiz'
+                  ? 'Create quiz'
+                  : 'Create test'
                 : request.reattempt
-                  ? 'Start reattempt'
-                  : 'Start test'}
+                  ? mode === 'quiz'
+                    ? 'Start quiz'
+                    : 'Start reattempt'
+                  : mode === 'quiz'
+                    ? 'Start quiz'
+                    : 'Start test'}
             </button>
           </div>
         </form>

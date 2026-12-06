@@ -1,7 +1,7 @@
 import type { MCQ, Bank } from '../../shared/monty';
 import { mathItems } from './content';
 import type { Bounds, Graphics } from './graphics';
-import { positionedLines, type PageData } from './parser';
+import { computeNormalizedRegion, positionedLines, type PageData } from './parser';
 
 type Line = ReturnType<typeof positionedLines>[number] & { page: number };
 type Row = { number: number; page: number; question: Line[]; solution: Line[]; worked: boolean };
@@ -404,6 +404,23 @@ export async function workedQuestions(
       );
       continue;
     }
+    const pageByNumber = new Map(pages.map((p) => [p.number, p]));
+    const qPage = pageByNumber.get(row.page);
+    const questionRegion = qPage
+      ? computeNormalizedRegion(
+          qPage,
+          row.question.filter((l) => l.page === row.page).flatMap((l) => l.items),
+        )
+      : undefined;
+    const solFirstPage = row.solution[0]?.page ?? row.page;
+    const solPage = pageByNumber.get(solFirstPage);
+    const solutionRegion =
+      (solPage
+        ? computeNormalizedRegion(
+            solPage,
+            row.solution.filter((l) => l.page === solFirstPage).flatMap((l) => l.items),
+          )
+        : undefined) ?? questionRegion;
     questions.push({
       id: `${id}-q${row.number}`,
       number: row.number,
@@ -422,6 +439,8 @@ export async function workedQuestions(
         : 'Correct choice highlighted in the original PDF',
       explanation: '',
       ...(sourceSolution ? { sourceSolution } : {}),
+      ...(questionRegion ? { questionRegion } : {}),
+      ...(solutionRegion ? { solutionRegion } : {}),
     });
   }
   return {

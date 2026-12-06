@@ -1,4 +1,4 @@
-import type { Workspace, AttemptClock } from './monty';
+import type { Workspace, AttemptClock, PdfRegion } from './monty';
 import type { AttemptOrder, QuizCustomization } from './quiz-customization';
 export type Origin = 'pdf' | 'ai' | 'edited';
 export type Kind = 'syn' | 'ant';
@@ -23,6 +23,8 @@ export interface Entry {
   origins: Partial<
     Record<'meaningEn' | 'meaningHi' | 'mnemonic' | 'synonyms' | 'antonyms' | 'example', Origin>
   >;
+  sourceRegion?: PdfRegion;
+  answerRegion?: PdfRegion;
 }
 export interface Document {
   pinned?: boolean;
@@ -71,6 +73,7 @@ export interface Draft extends AttemptOrder {
 export interface QuizTest {
   selectionNumbers?: number[];
   durationMinutes?: number;
+  mode?: 'test' | 'quiz';
   customization?: QuizCustomization;
   folderId?: string;
   id: string;

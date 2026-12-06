@@ -1,8 +1,8 @@
 import type { MCQ } from '../../shared/monty';
 import type { PageData } from '../pdf/parser';
-import { openPdf } from '../pdf/reader';
+import { acquirePdfSession } from './pdfSession';
 import { workedSolutionRegions, type SolutionRegionIndex } from '../pdf/workedQuestions';
-import { readAttachment, readJob, readStoredState, saveJob } from '../storage/repository';
+import { readJob, readStoredState, saveJob } from '../storage/repository';
 
 export async function workedSolutionImages(
   question: Pick<MCQ, 'id' | 'number' | 'page' | 'sourceSolution'>,
@@ -18,16 +18,13 @@ export async function workedSolutionImages(
   }
   if (!attachmentId) return [];
   const key = `worked-solution-regions-v2-${attachmentId}`;
-  const file = await readAttachment(attachmentId);
-  const pdf = await openPdf(file.bytes);
+  const session = await acquirePdfSession(attachmentId);
   try {
     let index = await readJob<SolutionRegionIndex>(key).catch(() => undefined);
-    if (!index && pdf.count <= 500) {
+    if (!index && session.count <= 500) {
       const pages: PageData[] = [];
-      for (let n = 1; n <= pdf.count; n++)
-        pages.push(
-          (await readJob<PageData>(`page-v2-${attachmentId}-${n}`)) ?? (await pdf.page(n)),
-        );
+      for (let n = 1; n <= session.count; n++)
+        pages.push(await session.page(n));
       index = workedSolutionRegions(pages);
       await saveJob(key, index).catch(() => {});
     }
@@ -40,10 +37,10 @@ export async function workedSolutionImages(
     for (const region of regions)
       images.push({
         page: region.page,
-        url: await pdf.textRegionImage(region.page, region.bounds),
+        url: await session.textRegionImage(region.page, region.bounds),
       });
     return images;
   } finally {
-    await pdf.close();
+    await session.release();
   }
 }

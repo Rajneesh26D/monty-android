@@ -1,5 +1,10 @@
+import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { parseQuizContent } from '../src/services/quizImport';
+import {
+  MAX_QUIZ_HTML_IMPORT_BYTES,
+  normalizeEmbeddedImage,
+  parseQuizContent,
+} from '../src/services/quizImport';
 
 describe('quiz file import', () => {
   it('reads the JSON question array shape used by Monty HTML exports', () => {
@@ -140,6 +145,94 @@ Answer key
   it('rejects files without questions', () => {
     expect(() => parseQuizContent('empty.txt', 'Just a note with no questions.')).toThrow(
       /No quiz questions were found/i,
+    );
+  });
+
+  it('parses Parmar SSC HTML schema with object options, q_img/a_img WebP base64, topic, and multi-line solution', () => {
+    const html = `<!doctype html><html><body><script>
+      const QUESTIONS = [
+        {
+          "id": 1,
+          "topic": "Basic Profit & Loss",
+          "question": "A shopkeeper bought 5 watches for ₹6000. He sold each at ₹1100. Find the overall loss %.",
+          "options": {"a": "8% loss", "b": "8.33% loss", "c": "7.5% loss", "d": "6.67% loss"},
+          "correct": "b",
+          "solution": "Total CP = 6000\\nSP = 5500\\nLoss% = 8.33%",
+          "q_img": "UklGRihCAABXRUJQVlA4IBxCAACw4ACd",
+          "a_img": "UklGRgghAABXRUJQVlA4IPwgAACwggCd"
+        },
+        {
+          "id": 2,
+          "topic": "Discount",
+          "question": "Text-only question with no images",
+          "options": {"d": "40%", "a": "10%", "c": "30%", "b": "20%"},
+          "correct": "c",
+          "solution": "Single line solution",
+          "q_img": "",
+          "a_img": ""
+        }
+      ];
+    </script></body></html>`;
+    const quiz = parseQuizContent('Profit & Loss MCQ Practice.html', html);
+    expect(quiz.questions).toHaveLength(2);
+    expect(quiz.questions[0].topic).toBe('Basic Profit & Loss');
+    expect(quiz.questions[0].options).toEqual(['8% loss', '8.33% loss', '7.5% loss', '6.67% loss']);
+    expect(quiz.questions[0].correctIndex).toBe(1);
+    expect(quiz.questions[0].explanation).toContain('Total CP = 6000\nSP = 5500');
+    expect(quiz.questions[0].questionImage).toBe(
+      'data:image/webp;base64,UklGRihCAABXRUJQVlA4IBxCAACw4ACd',
+    );
+    expect(quiz.questions[0].solutionImage).toBe(
+      'data:image/webp;base64,UklGRgghAABXRUJQVlA4IPwgAACwggCd',
+    );
+    expect(quiz.questions[1].options).toEqual(['10%', '20%', '30%', '40%']);
+    expect(quiz.questions[1].correctIndex).toBe(2);
+    expect(quiz.questions[1].questionImage).toBeUndefined();
+    expect(quiz.questions[1].solutionImage).toBeUndefined();
+  });
+
+  it('parses the real Parmar SSC reference HTML fixture (139 questions) when available on disk', () => {
+    const fixturePath = 'd:\\Profit & Loss MCQ Practice (Q1–Q139) — Parmar SSC.html';
+    if (!fs.existsSync(fixturePath)) return;
+    const content = fs.readFileSync(fixturePath, 'utf-8');
+    const quiz = parseQuizContent('Profit & Loss MCQ Practice (Q1–Q139) — Parmar SSC.html', content);
+    expect(quiz.questions).toHaveLength(139);
+    expect(quiz.questions[0].topic).toBe('Basic Profit & Loss');
+    expect(quiz.questions[0].options).toEqual(['8% loss', '8.33% loss', '7.5% loss', '6.67% loss']);
+    expect(quiz.questions[0].correctIndex).toBe(1);
+    expect(quiz.questions[0].questionImage).toMatch(/^data:image\/webp;base64,UklGR/);
+    expect(quiz.questions[0].solutionImage).toMatch(/^data:image\/webp;base64,UklGR/);
+  });
+
+  it('parses HTML DOM question cards with embedded <img> tags when const QUESTIONS is absent', () => {
+    const html = `<!doctype html><html><body>
+      <div class="question-card" data-answer="B">
+        <p class="question-text">1. Find the missing angle.</p>
+        <img src="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=" />
+        <ul><li>a) 30°</li><li>b) 60°</li><li>c) 90°</li></ul>
+        <div class="solution">Sum of angles is 180°. <img src="data:image/png;base64,AAAA" /></div>
+      </div>
+    </body></html>`;
+    const quiz = parseQuizContent('dom-cards.html', html);
+    expect(quiz.questions).toHaveLength(1);
+    expect(quiz.questions[0].options).toEqual(['30°', '60°', '90°']);
+    expect(quiz.questions[0].correctIndex).toBe(1);
+    expect(quiz.questions[0].questionImage).toMatch(/^data:image\/png;base64,/);
+  });
+
+  it('accepts HTML/JSON files larger than 15 MB without capping at 500 questions', () => {
+    expect(MAX_QUIZ_HTML_IMPORT_BYTES).toBeGreaterThanOrEqual(15 * 1024 * 1024);
+    const padding = 'x'.repeat(15 * 1024 * 1024);
+    const items = Array.from({ length: 600 }, (_, i) => ({
+      question: `Question ${i + 1}`,
+      options: { a: 'Opt A', b: 'Opt B', c: 'Opt C', d: 'Opt D' },
+      correct: 'a',
+    }));
+    const largeHtml = `<html><body><!-- ${padding} --><script>const QUESTIONS = ${JSON.stringify(items)};</script></body></html>`;
+    const quiz = parseQuizContent('large.html', largeHtml);
+    expect(quiz.questions).toHaveLength(600);
+    expect(normalizeEmbeddedImage('/9j/abc1234567890123')).toBe(
+      'data:image/jpeg;base64,/9j/abc1234567890123',
     );
   });
 });

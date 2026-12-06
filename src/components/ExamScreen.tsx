@@ -1,12 +1,193 @@
 import { useState } from 'react';
-import { ArrowLeft, Bookmark } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Bookmark, RotateCcw } from 'lucide-react';
 import type { Bank, Exam, AttemptClock, MCQ } from '../../shared/monty';
 import { finishExam, time, examQuestions } from '../core/exams';
 import { useAttemptClock } from './useAttemptClock';
 import { MCQView } from './MCQView';
 import { ComputerExam } from './ComputerExam';
+import { QuestionTracker } from './QuestionTracker';
 import { navigateAttempt } from '../core/computerExam';
+
+function QuizModeRunner({
+  test,
+  bank,
+  onUpdate,
+  onExit,
+  saved,
+  onBookmark,
+}: {
+  test: Exam;
+  bank: Bank;
+  onUpdate: (fn: (t: Exam) => Exam) => Promise<unknown>;
+  onExit: () => void;
+  saved: (q: MCQ) => boolean;
+  onBookmark: (q: MCQ) => void;
+}) {
+  const draft = test.draft!;
+  const questions = examQuestions(test, bank);
+  const index = Math.min(draft.index, Math.max(0, questions.length - 1));
+  const question = questions[index];
+  const selected = draft.answers[question.id];
+  const visited = [...new Set([...(draft.visited ?? []), question.id])];
+  const ids = questions.map((q) => q.id);
+
+  const patchDraft = (fn: (d: NonNullable<Exam['draft']>) => NonNullable<Exam['draft']>) =>
+    onUpdate((t) => (t.draft?.id === draft.id ? { ...t, draft: fn(t.draft) } : t));
+
+  const move = (next: number) => {
+    const clamped = Math.min(Math.max(0, next), questions.length - 1);
+    const nextId = questions[clamped].id;
+    void patchDraft((d) => ({
+      ...d,
+      index: clamped,
+      visited: [...new Set([...(d.visited ?? []), question.id, nextId])],
+    }));
+  };
+
+  const exitQuiz = () => {
+    void onUpdate((t) => (t.draft?.id === draft.id ? { ...t, draft: undefined } : t)).finally(
+      onExit,
+    );
+  };
+
+  return (
+    <section className="practice-reader active-quiz" aria-label="Quiz mode">
+      <div className="quiz-mode-bar">
+        <button type="button" className="back-button" onClick={exitQuiz}>
+          <ArrowLeft size={17} /> Exit quiz
+        </button>
+        <span className="eyebrow">Quiz Mode · Untimed · No score</span>
+      </div>
+
+      <div className="page-heading">
+        <h1>{test.name}</h1>
+      </div>
+
+      <QuestionTracker
+        practice
+        ids={ids}
+        index={index}
+        answered={(id) => !!draft.answers[id]}
+        visited={visited}
+        onNavigate={move}
+      />
+
+      <div className="question-meta">
+        <span>
+          Question {index + 1} / {questions.length}
+        </span>
+        <button
+          type="button"
+          className="icon-button bookmark"
+          aria-label={saved(question) ? 'Remove bookmark' : 'Bookmark question'}
+          aria-pressed={saved(question)}
+          onClick={() => onBookmark(question)}
+        >
+          <Bookmark size={21} fill={saved(question) ? 'currentColor' : 'none'} />
+        </button>
+      </div>
+
+      <MCQView
+        maths={bank.kind === 'maths'}
+        question={question}
+        selected={selected}
+        reveal={!!selected}
+        disabled={!!selected}
+        sourceAttachmentId={test.attachmentId}
+        onSelect={(answer) =>
+          void patchDraft((d) => ({
+            ...d,
+            visited: [...new Set([...(d.visited ?? []), question.id])],
+            answers: { ...d.answers, [question.id]: answer },
+          }))
+        }
+      />
+
+      {selected && (
+        <button
+          type="button"
+          className="text-button"
+          onClick={() =>
+            void patchDraft((d) => {
+              const answers = { ...d.answers };
+              delete answers[question.id];
+              return { ...d, answers };
+            })
+          }
+        >
+          <RotateCcw size={15} /> Retry Q
+        </button>
+      )}
+
+      <div className="question-nav">
+        <button
+          type="button"
+          className="secondary"
+          disabled={index === 0}
+          onClick={() => move(index - 1)}
+        >
+          <ArrowLeft size={16} /> Previous
+        </button>
+        <button
+          type="button"
+          className="primary"
+          disabled={index >= questions.length - 1}
+          onClick={() => move(index + 1)}
+        >
+          Next <ArrowRight size={16} />
+        </button>
+      </div>
+    </section>
+  );
+}
+
 export function ExamScreen({
+  test,
+  bank,
+  onUpdate,
+  onExit,
+  onHome,
+  onFinished,
+  saved,
+  onBookmark,
+}: {
+  test: Exam;
+  bank: Bank;
+  onUpdate: (fn: (t: Exam) => Exam) => Promise<unknown>;
+  onExit: () => void;
+  onHome: () => void;
+  onFinished: () => void;
+  saved: (q: MCQ) => boolean;
+  onBookmark: (q: MCQ) => void;
+}) {
+  if (test.mode === 'quiz') {
+    return (
+      <QuizModeRunner
+        test={test}
+        bank={bank}
+        onUpdate={onUpdate}
+        onExit={onExit}
+        saved={saved}
+        onBookmark={onBookmark}
+      />
+    );
+  }
+
+  return (
+    <TestModeRunner
+      test={test}
+      bank={bank}
+      onUpdate={onUpdate}
+      onExit={onExit}
+      onHome={onHome}
+      onFinished={onFinished}
+      saved={saved}
+      onBookmark={onBookmark}
+    />
+  );
+}
+
+function TestModeRunner({
   test,
   bank,
   onUpdate,
@@ -80,6 +261,7 @@ export function ExamScreen({
         question={question}
         selected={draft.answers[question.id]}
         disabled={timer.paused}
+        sourceAttachmentId={test.attachmentId}
         onSelect={(answer) =>
           void change((d) => ({
             ...d,
@@ -171,6 +353,7 @@ export function ExamAnalysis({
         selected={hide ? answers[q.id] : test.latest?.answers[q.id]}
         reveal={show}
         disabled={show}
+        sourceAttachmentId={test.attachmentId}
         onSelect={(id) => setAnswers((a) => ({ ...a, [q.id]: id }))}
       />
       {hide && !show && (

@@ -22,6 +22,7 @@ export function createExamSet(
   parts: number,
   perQuiz?: number | null,
   customization: QuizCustomization = defaultQuizCustomization,
+  mode: Exam['mode'] = 'test',
 ): Exam[] {
   const verified = questions.filter((q) => q.answerVerified !== false);
   if (!verified.length) return [];
@@ -30,6 +31,7 @@ export function createExamSet(
     ...source,
     id: uid(),
     name: source.name + (groups.length > 1 ? ` · ${i + 1}/${groups.length}` : ''),
+    mode,
     customization: {
       shuffleQuestions: customization.shuffleQuestions,
       shuffleOptions: customization.shuffleOptions,
@@ -56,6 +58,7 @@ export function mathsTests(
     questionIds: q.slice(i * 25, i * 25 + 25).map((x) => x.id),
     createdAt: Date.now(),
     source: 'pdf' as const,
+    mode: 'test' as const,
   }));
 }
 export function examQuestions(test: Exam, bank: Bank, review = false): MCQ[] {
@@ -80,6 +83,7 @@ export function startExam(
   minutes = 15,
   customization: QuizCustomization = test.customization ?? defaultQuizCustomization,
   bank?: Bank,
+  mode: Exam['mode'] = test.mode ?? 'test',
 ): Exam {
   if (customization.shuffleOptions && !bank)
     throw new Error('Load the question sheet before shuffling options.');
@@ -90,8 +94,11 @@ export function startExam(
       )
     : test.questionIds.map((id) => ({ id, options: [] }));
   const order = createAttemptOrder(source, customization);
+  const effectiveMinutes = mode === 'quiz' ? 0 : minutes;
   return {
     ...test,
+    mode,
+    durationMinutes: effectiveMinutes,
     customization: {
       shuffleQuestions: customization.shuffleQuestions,
       shuffleOptions: customization.shuffleOptions,
@@ -103,7 +110,7 @@ export function startExam(
       answers: {},
       visited: order.questionOrder?.slice(0, 1),
       marked: [],
-      clock: { ...freshClock(minutes), paused: false },
+      clock: { ...freshClock(effectiveMinutes), paused: false },
       startedAt: Date.now(),
     },
   };

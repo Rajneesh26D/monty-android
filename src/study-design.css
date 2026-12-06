@@ -65,7 +65,7 @@ h3,
   max-width: 980px;
   margin-inline: auto;
 }
-.practice-reader > .question-meta {
+.practice-reader:not(.active-quiz) > .question-meta {
   position: absolute;
   top: 0;
   right: 0;

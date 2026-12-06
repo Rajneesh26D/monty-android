@@ -1,7 +1,13 @@
 import { useEffect, useState } from 'react';
-import { Sparkles, Wand2 } from 'lucide-react';
+import { Cpu, FileText, Image as ImageIcon, ShieldCheck, Sparkles } from 'lucide-react';
 import { BottomSheet } from './BottomSheet';
-import { EXTRACTOR_LABELS, type ExtractionOptions, type ExtractorId } from '../pdf/extractors/types';
+import {
+  EXTRACTOR_LABELS,
+  type AiExtractVariant,
+  type ExtractionEngine,
+  type ExtractionOptions,
+  type ExtractorId,
+} from '../pdf/extractors/types';
 
 const PROMPT_PRESETS = [
   {
@@ -31,14 +37,16 @@ const PROMPT_PRESETS = [
 ];
 
 /**
- * Prompt-guided PDF extraction BottomSheet: offers 1-tap Default auto-detection
- * or full Custom Instructions + extractor selection before running/re-extracting.
+ * User-controlled PDF extraction BottomSheet (used in both Learn and Practice):
+ * Defaults to "Without AI (Built-in Extractor)" so no AI calls happen unless explicitly chosen.
  */
 export function PdfImportSheet({
   open,
   fileNames,
   areaLabel,
   isReextract = false,
+  defaultCaptureImages = true,
+  hideAiCustomPrompt = false,
   onClose,
   onConfirm,
 }: {
@@ -46,111 +54,161 @@ export function PdfImportSheet({
   fileNames: string[];
   areaLabel: string;
   isReextract?: boolean;
+  defaultCaptureImages?: boolean;
+  hideAiCustomPrompt?: boolean;
   onClose: () => void;
   onConfirm: (options: ExtractionOptions) => void;
 }) {
-  const [mode, setMode] = useState<'default' | 'custom'>('default');
+  const [engine, setEngine] = useState<ExtractionEngine>('without-ai');
+  const [aiVariant, setAiVariant] = useState<AiExtractVariant>('image');
   const [customPrompt, setCustomPrompt] = useState('');
   const [extractorOverride, setExtractorOverride] = useState<ExtractorId>('auto');
-  const [captureVisualCrops, setCaptureVisualCrops] = useState(true);
+  const [captureVisualCrops, setCaptureVisualCrops] = useState(defaultCaptureImages);
 
   useEffect(() => {
     if (open) {
-      setMode('default');
+      setEngine('without-ai');
+      setAiVariant('image');
       setCustomPrompt('');
       setExtractorOverride('auto');
-      setCaptureVisualCrops(true);
+      setCaptureVisualCrops(defaultCaptureImages);
     }
-  }, [open]);
+  }, [open, defaultCaptureImages]);
+
+  const useCustom = engine === 'with-ai' && (!!customPrompt.trim() || extractorOverride !== 'auto');
 
   return (
     <BottomSheet
       open={open}
       onClose={onClose}
-      title={isReextract ? 'Re-extract PDF with AI' : 'PDF Extraction Options'}
+      title={isReextract ? 'Re-extract PDF' : 'PDF Extraction Options'}
       className="pdf-import-sheet"
     >
       <p className="muted" style={{ marginTop: 0 }}>
         {fileNames.length === 1 ? fileNames[0] : `${fileNames.length} PDFs`} · {areaLabel}
       </p>
-      <div className="segmented import-mode-switch" aria-label="Extraction mode">
+
+      <div className="extraction-engine-list" role="radiogroup" aria-label="Extraction engine">
         <button
           type="button"
-          className={mode === 'default' ? 'selected' : ''}
-          onClick={() => setMode('default')}
+          role="radio"
+          aria-checked={engine === 'without-ai'}
+          className={'extraction-engine-option ' + (engine === 'without-ai' ? 'selected' : '')}
+          onClick={() => setEngine('without-ai')}
         >
-          <Sparkles size={15} /> Default (Auto)
+          <Cpu size={18} aria-hidden="true" />
+          <div>
+            <strong>Without AI (Built-in Extractor)</strong>
+            <small>Fast offline extraction directly from the PDF. Zero AI calls.</small>
+          </div>
         </button>
+
         <button
           type="button"
-          className={mode === 'custom' ? 'selected' : ''}
-          onClick={() => setMode('custom')}
+          role="radio"
+          aria-checked={engine === 'builtin-verify'}
+          className={'extraction-engine-option ' + (engine === 'builtin-verify' ? 'selected' : '')}
+          onClick={() => setEngine('builtin-verify')}
         >
-          <Wand2 size={15} /> Custom instructions
+          <ShieldCheck size={18} aria-hidden="true" />
+          <div>
+            <strong>Built-in Extractor + AI Accuracy Check</strong>
+            <small>Extracts locally first, then AI audits and fixes only inaccurate items.</small>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          role="radio"
+          aria-checked={engine === 'with-ai'}
+          className={'extraction-engine-option ' + (engine === 'with-ai' ? 'selected' : '')}
+          onClick={() => setEngine('with-ai')}
+        >
+          <Sparkles size={18} aria-hidden="true" />
+          <div>
+            <strong>With AI</strong>
+            <small>Uses your configured AI agents (with automatic fallback) for complex PDFs.</small>
+          </div>
         </button>
       </div>
 
-      {mode === 'default' ? (
-        <p className="muted import-mode-note">
-          Automatically detects the PDF format (2×2 lecture slides, worked math solutions, vocab
-          tables, passages, or scanned notes), crops visual solutions, and falls back across your
-          configured AI agents if needed.
-        </p>
-      ) : (
+      {engine === 'with-ai' && (
         <div className="custom-prompt-panel">
-          <div className="prompt-preset-row" aria-label="Quick instruction templates">
-            {PROMPT_PRESETS.map((preset) => (
-              <button
-                key={preset.label}
-                type="button"
-                className="chip-button"
-                onClick={() => {
-                  setCustomPrompt(preset.prompt);
-                  setExtractorOverride(preset.extractor);
-                }}
-              >
-                {preset.label}
-              </button>
-            ))}
+          <div className="segmented import-mode-switch" aria-label="AI extract type">
+            <button
+              type="button"
+              className={aiVariant === 'image' ? 'selected' : ''}
+              onClick={() => setAiVariant('image')}
+            >
+              <ImageIcon size={15} /> Image Extract
+            </button>
+            <button
+              type="button"
+              className={aiVariant === 'text' ? 'selected' : ''}
+              onClick={() => setAiVariant('text')}
+            >
+              <FileText size={15} /> Normal Text Extract
+            </button>
           </div>
 
-          <label className="field">
-            Instructions for the extractor &amp; AI agent
-            <textarea
-              rows={4}
-              aria-label="Custom extraction instructions"
-              placeholder="e.g. Each page has 2 or 4 boxes with question on the right and handwritten solution on the left. Extract each box as its own card with solution image..."
-              value={customPrompt}
-              onChange={(e) => setCustomPrompt(e.target.value)}
-            />
-          </label>
+          {!hideAiCustomPrompt && (
+            <>
+              <div className="prompt-preset-row" aria-label="Quick instruction templates">
+                {PROMPT_PRESETS.map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    className="chip-button"
+                    onClick={() => {
+                      setCustomPrompt(preset.prompt);
+                      setExtractorOverride(preset.extractor);
+                    }}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
 
-          <label className="field">
-            Extractor strategy
-            <select
-              aria-label="Extractor strategy"
-              value={extractorOverride}
-              onChange={(e) => setExtractorOverride(e.target.value as ExtractorId)}
-            >
-              {(Object.keys(EXTRACTOR_LABELS) as ExtractorId[]).map((id) => (
-                <option key={id} value={id}>
-                  {EXTRACTOR_LABELS[id]}
-                </option>
-              ))}
-            </select>
-          </label>
+              <label className="field">
+                Optional instructions for the AI agent
+                <textarea
+                  rows={3}
+                  aria-label="Custom extraction instructions"
+                  placeholder="e.g. Each page has 2 or 4 boxes with question on the right and handwritten solution on the left..."
+                  value={customPrompt}
+                  onChange={(e) => setCustomPrompt(e.target.value)}
+                />
+              </label>
+
+              <label className="field">
+                Extractor strategy
+                <select
+                  aria-label="Extractor strategy"
+                  value={extractorOverride}
+                  onChange={(e) => setExtractorOverride(e.target.value as ExtractorId)}
+                >
+                  {(Object.keys(EXTRACTOR_LABELS) as ExtractorId[]).map((id) => (
+                    <option key={id} value={id}>
+                      {EXTRACTOR_LABELS[id]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </>
+          )}
         </div>
       )}
 
       <div className="review-toggle settings-toggle">
         <label>
           <span>
-            Save visual slide &amp; solution images
-            <small>Crops handwritten solutions, diagrams &amp; slide panels for mobile viewing</small>
+            Extract Question &amp; Answer images too
+            <small>Attaches cropped question and solution images from the PDF</small>
           </span>
           <input
             type="checkbox"
             role="switch"
+            aria-label="Extract Question and Answer images too"
             checked={captureVisualCrops}
             onChange={(e) => setCaptureVisualCrops(e.target.checked)}
           />
@@ -166,9 +224,11 @@ export function PdfImportSheet({
           className="primary"
           onClick={() =>
             onConfirm({
-              mode,
-              customPrompt: mode === 'custom' ? customPrompt.trim() : undefined,
-              extractorOverride: mode === 'custom' ? extractorOverride : 'auto',
+              mode: useCustom ? 'custom' : 'default',
+              engine,
+              aiVariant: engine === 'with-ai' ? aiVariant : undefined,
+              customPrompt: engine === 'with-ai' && customPrompt.trim() ? customPrompt.trim() : undefined,
+              extractorOverride: engine === 'with-ai' ? extractorOverride : 'auto',
               captureVisualCrops,
               forceReprocess: isReextract,
             })
@@ -176,9 +236,11 @@ export function PdfImportSheet({
         >
           {isReextract
             ? 'Re-extract PDF'
-            : mode === 'default'
-              ? 'Start Default Extraction'
-              : 'Extract with Instructions'}
+            : engine === 'without-ai'
+              ? 'Extract Without AI'
+              : engine === 'builtin-verify'
+                ? 'Extract & Verify with AI'
+                : 'Extract With AI'}
         </button>
       </div>
     </BottomSheet>

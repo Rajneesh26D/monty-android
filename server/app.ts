@@ -271,6 +271,12 @@ export function createWorker(assets: Assets) {
           const text = await request.text();
           if (text.length > 8000000) return json({ error: 'Processing chunk too large' }, 413);
           const body = JSON.parse(text);
+          const skipCloud = Array.isArray(body.skipCloudProviders)
+            ? (body.skipCloudProviders as string[])
+            : [];
+          const effectiveGeminiKey = skipCloud.includes('gemini') ? undefined : geminiKey;
+          const effectiveInferxKey = skipCloud.includes('inferx') ? undefined : inferxKey;
+          const effectiveOpenrouterKey = skipCloud.includes('openrouter') ? undefined : openrouterKey;
           if (
             body.task === 'recover-questions' ||
             (body.area === 'maths' && body.task !== 'study')
@@ -280,26 +286,26 @@ export function createWorker(assets: Assets) {
             return json(
               await mathsAI(
                 parsed.data,
-                inferxKey,
+                effectiveInferxKey,
                 env.BUCKET,
                 fetch,
-                openrouterKey,
-                geminiKey,
+                effectiveOpenrouterKey,
+                effectiveGeminiKey,
               ),
             );
           }
           const parsed = generalRequestSchema.safeParse(body);
           if (!parsed.success) return json({ error: 'Invalid study pages' }, 400);
-          if (!geminiKey && !openrouterKey && !inferxKey)
+          if (!effectiveGeminiKey && !effectiveOpenrouterKey && !effectiveInferxKey)
             return json({ error: 'AI is unavailable or retired; your import is saved.' }, 503);
           return json(
             await generalAI(
               parsed.data,
-              openrouterKey,
+              effectiveOpenrouterKey,
               env.BUCKET,
               fetch,
-              inferxKey,
-              geminiKey,
+              effectiveInferxKey,
+              effectiveGeminiKey,
             ),
           );
         }
@@ -424,9 +430,19 @@ export function createWorker(assets: Assets) {
           const retiredCloud: string[] = settingsObj
             ? (((await settingsObj.json()) as { retired?: string[] })?.retired ?? [])
             : [];
-          const geminiKey = retiredCloud.includes('gemini') ? undefined : env.GEMINI_API_KEY;
-          const inferxKey = retiredCloud.includes('inferx') ? undefined : env.INFERX_API_KEY;
-          const openrouterKey = retiredCloud.includes('openrouter') ? undefined : env.OPENROUTER_API_KEY;
+          const skipCloud = input.skipCloudProviders ?? [];
+          const geminiKey =
+            retiredCloud.includes('gemini') || skipCloud.includes('gemini')
+              ? undefined
+              : env.GEMINI_API_KEY;
+          const inferxKey =
+            retiredCloud.includes('inferx') || skipCloud.includes('inferx')
+              ? undefined
+              : env.INFERX_API_KEY;
+          const openrouterKey =
+            retiredCloud.includes('openrouter') || skipCloud.includes('openrouter')
+              ? undefined
+              : env.OPENROUTER_API_KEY;
           if (!geminiKey && !inferxKey && !openrouterKey)
             return json({ error: 'AI is temporarily unavailable or retired. Your import is saved.' }, 503);
           return json(
@@ -474,7 +490,12 @@ export function createWorker(assets: Assets) {
       } catch (error) {
         if (error instanceof APIError)
           return json(
-            { error: error.message, retryAfter: error.retryAfter, diagnostics: error.diagnostics },
+            {
+              error: error.message,
+              retryAfter: error.retryAfter,
+              diagnostics: error.diagnostics,
+              failedCloudProviders: error.failedCloudProviders,
+            },
             error.status,
             error.retryAfter ? { 'Retry-After': String(error.retryAfter) } : {},
           );

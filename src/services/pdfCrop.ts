@@ -1,6 +1,6 @@
 import type { PdfRegion } from '../../shared/monty';
-import { openPdf } from '../pdf/reader';
-import { readAttachment, readJob, readStoredState, saveJob } from '../storage/repository';
+import { acquirePdfSession } from './pdfSession';
+import { readJob, readStoredState, saveJob } from '../storage/repository';
 
 const memoryCrops = new Map<string, string>();
 const inFlight = new Map<string, Promise<string | null>>();
@@ -52,22 +52,21 @@ export async function renderPdfRegionCrop(
       memoryCrops.set(cacheKey, saved);
       return saved;
     }
-    const file = await readAttachment(id);
-    const pdf = await openPdf(file.bytes);
+    const session = await acquirePdfSession(id);
     try {
-      const page = await pdf.page(region.page);
+      const page = await session.page(region.page);
       const pxBounds: [number, number, number, number] = [
         Math.max(0, l * page.width),
         Math.max(0, t * page.height),
         Math.min(page.width, r * page.width),
         Math.min(page.height, b * page.height),
       ];
-      const url = await pdf.image(region.page, pxBounds, 2.5);
+      const url = await session.image(region.page, pxBounds, 2.5);
       memoryCrops.set(cacheKey, url);
       void saveJob(cacheKey, url).catch(() => {});
       return url;
     } finally {
-      await pdf.close();
+      await session.release();
     }
   })().finally(() => inFlight.delete(cacheKey));
 

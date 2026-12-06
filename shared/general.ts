@@ -1,8 +1,10 @@
 import { z } from 'zod';
 import { sourceSolutionSchema } from './monty';
+export const cloudProviderSchema = z.enum(['gemini', 'inferx', 'openrouter']);
 export const generalRequestSchema = z.object({
   area: z.enum(['vocab', 'grammar', 'reading', 'maths']),
   task: z.literal('study').optional(),
+  skipCloudProviders: z.array(cloudProviderSchema).max(3).optional(),
   pages: z
     .array(
       z.object({
@@ -21,6 +23,7 @@ export const generalRequestSchema = z.object({
 export const generalOutputSchema = z.object({
   provider: z.string().max(120).optional(),
   model: z.string().max(200).optional(),
+  failedCloudProviders: z.array(cloudProviderSchema).max(3).optional(),
   study: z
     .array(
       z.object({

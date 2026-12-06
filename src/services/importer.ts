@@ -11,19 +11,32 @@ import {
 } from '../core/vocabulary';
 import { parsePages, PARSER_VERSION } from '../pdf/parser';
 import { openPdf } from '../pdf/reader';
+import type { AiExtractVariant, ExtractionEngine } from '../pdf/extractors/types';
 import { savePdf, readPdf } from '../storage/repository';
-import { processBatch } from './api';
+import { processBatch, formatUnresolvedReport } from './api';
+import { AggregateAgentError, createAiSessionTracker } from './aiOrchestrator';
+import { verifyVocabularyEntriesWithAi } from './pdfVerifier';
+
 export type Commit = (update: (state: State) => State) => Promise<State>;
 export type Progress = (message: string, percent: number) => void;
+
+export interface DocumentImportOptions {
+  engine?: ExtractionEngine;
+  aiVariant?: AiExtractVariant;
+  captureVisualCrops?: boolean;
+}
+
 const checkCancellation = (signal?: AbortSignal) => {
   if (signal?.aborted) throw new DOMException('Import paused', 'AbortError');
 };
+
 export async function addDocument(
   file: File,
   current: () => State,
   commit: Commit,
   progress: Progress,
   signal?: AbortSignal,
+  options: DocumentImportOptions = { engine: 'without-ai', captureVisualCrops: false },
 ) {
   if (file.size > MAX_UPLOAD_BYTES) throw new Error(UPLOAD_SIZE_ERROR);
   const bytes = new Uint8Array(await file.arrayBuffer());
@@ -48,15 +61,22 @@ export async function addDocument(
   };
   await savePdf(doc.id, bytes);
   await commit((s) => ({ ...s, documents: [...s.documents, doc] }));
-  await processDocument(doc.id, current, commit, progress, signal);
+  await processDocument(doc.id, current, commit, progress, signal, options);
 }
+
 export async function processDocument(
   documentId: string,
   current: () => State,
   commit: Commit,
   progress: Progress,
   signal?: AbortSignal,
+  options: DocumentImportOptions = { engine: 'without-ai', captureVisualCrops: false },
 ) {
+  const engine: ExtractionEngine = options.engine ?? 'without-ai';
+  const captureRegions = !!options.captureVisualCrops;
+  const includeImages = options.aiVariant !== 'text';
+  const session = createAiSessionTracker();
+
   let pdf: Awaited<ReturnType<typeof openPdf>> | undefined;
   const updateDoc = (state: State, update: Partial<Document>) => ({
     ...state,
@@ -71,7 +91,7 @@ export async function processDocument(
       checkCancellation(signal);
       progress(`Reading page ${n} of ${total}`, 5 + (n / total) * 35);
     });
-    const parsed = parsePages(pages, documentId);
+    const parsed = parsePages(pages, documentId, { captureRegions });
     const existing = current().documents.find((d) => d.id === documentId)!;
     await commit((state) => {
       const result = mergeEntries(state, parsed.entries);
@@ -92,23 +112,101 @@ export async function processDocument(
         error: undefined,
       });
     });
+
+    if (engine === 'without-ai') {
+      const latest = current().documents.find((d) => d.id === documentId)!;
+      const incomplete = latest.entryIds.filter((id) =>
+        needsEnrichment(current().entries[id]),
+      ).length;
+      const note = !latest.entryIds.length
+        ? 'No vocabulary entries were found offline. Tap Complete / Verify with AI or edit manually.'
+        : incomplete || latest.pendingPages.length
+          ? `${incomplete ? `${incomplete} words need details` : 'Some pages could not be parsed offline'}${latest.pendingPages.length ? ` (pages ${latest.pendingPages.join(', ')})` : ''}. Tap Complete / Verify with AI or edit manually.`
+          : undefined;
+      await commit((state) =>
+        updateDoc(state, {
+          status:
+            !latest.entryIds.length || incomplete || latest.pendingPages.length
+              ? 'pending'
+              : 'ready',
+          error: note,
+        }),
+      );
+      progress('Saved on this device', 100);
+      return;
+    }
+
+    if (engine === 'builtin-verify') {
+      const doc = current().documents.find((d) => d.id === documentId)!;
+      const entries = doc.entryIds
+        .map((id) => current().entries[id])
+        .filter((e): e is Entry => !!e);
+      const verified = await verifyVocabularyEntriesWithAi(
+        entries,
+        pages,
+        pdf,
+        { documentId, includeImages },
+        session,
+        progress,
+        signal,
+      );
+      await commit((state) => {
+        const nextEntries = { ...state.entries };
+        for (const e of verified.result) nextEntries[e.id] = e;
+        const nextIncomplete = doc.entryIds.filter((id) => needsEnrichment(nextEntries[id])).length;
+        const unresolvedText = formatUnresolvedReport(verified.unresolved);
+        return updateDoc(
+          { ...state, entries: nextEntries },
+          {
+            status:
+              !doc.entryIds.length || nextIncomplete || doc.pendingPages.length
+                ? 'pending'
+                : 'ready',
+            error:
+              unresolvedText ||
+              (nextIncomplete
+                ? `${nextIncomplete} words still need information. Edit manually or retry with AI.`
+                : undefined),
+          },
+        );
+      });
+      progress('Saved on this device', 100);
+      return;
+    }
+
     const pending = current().documents.find((d) => d.id === documentId)!.pendingPages;
+    const unresolvedPages: number[] = [];
+    let aiFailureMsg = '';
     for (let i = 0; i < pending.length; i++) {
       checkCancellation(signal);
       const number = pending[i],
         page = pages.find((p) => p.number === number)!;
       progress(`Finding vocabulary on page ${number}…`, 40 + (i / pending.length) * 20);
       const image =
-        page.text.trim().length < 30 ||
-        page.hasVisualContent ||
-        /[\uFFFD\uE000-\uF8FF]/.test(page.text)
+        includeImages &&
+        (page.text.trim().length < 30 ||
+          page.hasVisualContent ||
+          /[\uFFFD\uE000-\uF8FF]/.test(page.text))
           ? await pdf.image(number)
           : undefined;
-      const result = await processBatch(
-        current().settings.backendUrl,
-        { mode: 'discover', pages: [{ number, text: page.text, image }], entries: [] },
-        signal,
-      );
+      let result;
+      try {
+        result = await processBatch(
+          current().settings.backendUrl,
+          { mode: 'discover', pages: [{ number, text: page.text, image }], entries: [] },
+          signal,
+          session,
+        );
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        aiFailureMsg = err instanceof Error ? err.message : 'AI discovery failed.';
+        if (err instanceof AggregateAgentError || session.localAgentsExhausted) {
+          unresolvedPages.push(...pending.slice(i));
+          break;
+        }
+        unresolvedPages.push(number);
+        continue;
+      }
       if (!('candidates' in result)) throw new Error('Invalid discovery response.');
       const incoming: Entry[] = result.candidates.map((c) => {
         const e = blankEntry(c.word);
@@ -125,7 +223,6 @@ export async function processDocument(
         }
         sourceExplanations(e);
         e.sources = c.sourcePages.map((page) => ({ documentId, page }));
-
         return e;
       });
       await commit((state) => {
@@ -144,6 +241,7 @@ export async function processDocument(
       ? 6
       : 3;
     const failures: string[] = [];
+    if (aiFailureMsg) failures.push(aiFailureMsg);
     for (let i = 0; i < missing.length; i += batchSize) {
       checkCancellation(signal);
       const ids = missing.slice(i, i + batchSize),
@@ -158,14 +256,15 @@ export async function processDocument(
           current().settings.backendUrl,
           { mode: 'enrich', pages: [], entries: entries.map(asAIEntry) },
           signal,
+          session,
         );
       } catch (e) {
         checkCancellation(signal);
         const message = e instanceof Error ? e.message : 'AI is unavailable.';
-        // Keep a failed batch, but do not block later words on malformed output.
-        // Account/rate/network failures stop here to avoid wasting requests.
-        if (!/returned incomplete|invalid output/i.test(message)) throw e;
         failures.push(message);
+        if (e instanceof AggregateAgentError || !/returned incomplete|invalid output/i.test(message)) {
+          break;
+        }
         continue;
       }
       if (
@@ -187,14 +286,17 @@ export async function processDocument(
     const incomplete = latest.entryIds.filter((id) =>
       needsEnrichment(current().entries[id]),
     ).length;
+    const unresolvedSummary = unresolvedPages.length
+      ? `Unresolved pages: ${unresolvedPages.join(', ')}. `
+      : '';
     await commit((state) =>
       updateDoc(state, {
         status:
           !latest.entryIds.length || incomplete || latest.pendingPages.length ? 'pending' : 'ready',
         error: !latest.entryIds.length
-          ? 'No vocabulary entries were found.'
-          : incomplete
-            ? `${incomplete} words still need information. ${failures[0] || 'Retry when the service is available.'}`
+          ? `${unresolvedSummary}No vocabulary entries were found.${failures[0] ? ` ${failures[0]}` : ''}`
+          : incomplete || latest.pendingPages.length
+            ? `${unresolvedSummary}${incomplete} words still need information. ${failures[0] || 'Retry or edit manually.'}`
             : undefined,
       }),
     );
@@ -210,6 +312,18 @@ export async function processDocument(
   } finally {
     await pdf?.close();
   }
+}
+
+export async function verifyDocumentWithAi(
+  documentId: string,
+  current: () => State,
+  commit: Commit,
+  progress: Progress,
+  signal?: AbortSignal,
+) {
+  return processDocument(documentId, current, commit, progress, signal, {
+    engine: 'builtin-verify',
+  });
 }
 
 // Upgrade old imports using the original PDF only. No AI calls, no page reload.

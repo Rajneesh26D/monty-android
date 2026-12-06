@@ -713,8 +713,183 @@ test('imports a quiz file into the Quiz tab and starts it', async ({ page }) => 
   await expect(imported).toBeVisible();
   await expect(imported.getByText('1 questions', { exact: false })).toBeVisible();
   await imported.getByRole('button', { name: 'Start test', exact: true }).click();
+  const setupDialog = page.getByRole('dialog');
+  await expect(setupDialog.getByRole('radio', { name: /Test Mode/ })).toBeChecked();
+  await setupDialog.getByRole('button', { name: 'Start test', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Which word is a pronoun?' })).toBeVisible();
   await expect(page.getByRole('radio', { name: /She/ })).toBeVisible();
+});
+
+for (const width of [393, 320]) {
+  test(`AI Agents Dashboard has zero overflow at ${width}px with 135% font scale`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width, height: 844 });
+    await prepare(page, { surface: 'obsidian', accent: 'blue' }, 'paper');
+    await page.addInitScript(() => {
+      localStorage.setItem(
+        'monty-ai-vault-v1',
+        JSON.stringify({
+          agents: [
+            {
+              id: 'gem-ui',
+              providerId: 'gemini',
+              label: 'Google Gemini Primary Long Name',
+              apiKey: 'AIza-demo-key-123456',
+              model: 'auto',
+              enabled: true,
+              retired: false,
+              priority: 10,
+              usage: {
+                calls: 12,
+                estInputTokens: 1000,
+                estOutputTokens: 500,
+                estCostUsd: 0.0025,
+                lastUsedModel: 'gemini-2.5-flash',
+              },
+              lastTestOk: true,
+              lastTestMessage: 'Verified · gemini-2.5-flash (412ms)',
+            },
+            {
+              id: 'or-ui',
+              providerId: 'openrouter',
+              label: 'OpenRouter Free Pool',
+              apiKey: 'sk-or-demo-123',
+              model: 'nvidia/nemotron-3.5-super-vl:free',
+              enabled: true,
+              retired: true,
+              priority: 20,
+            },
+          ],
+          prefs: { timeoutSeconds: 45, retryOnce: true, retiredCloudProviders: [] },
+        }),
+      );
+    });
+    await page.reload();
+    await page.addStyleTag({ content: 'html { font-size: 135% !important; }' });
+    await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
+    await page
+      .getByRole('dialog', { name: 'Menu', exact: true })
+      .getByRole('button', { name: 'Settings', exact: true })
+      .click();
+    await page.getByRole('button', { name: /AI Agents/i }).first().click();
+    await expect(page.getByRole('heading', { name: 'AI Agents Dashboard' })).toBeVisible();
+    await review(page, info, `ai-dashboard-${width}-135`);
+    await page.getByRole('button', { name: 'Add API key', exact: true }).click();
+    await review(page, info, `ai-dashboard-form-${width}-135`);
+  });
+}
+
+test('Practice HTML import shows Q&A image toggles, lightbox zoom, and supports Quiz Mode vs Test Mode', async ({
+  page,
+}, info) => {
+  const sampleWebpBase64 =
+    'UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoBAAEAAwA0JaQAA3AA/vuUAAA=';
+  const html = `<!doctype html><html><body><script>
+    const QUESTIONS = [
+      {
+        "id": 1,
+        "topic": "Basic Profit & Loss",
+        "question": "A shopkeeper bought 5 watches for ₹6000 and sold each at ₹1100. Find loss %.",
+        "options": {"a": "8% loss", "b": "8.33% loss", "c": "7.5% loss", "d": "6.67% loss"},
+        "correct": "b",
+        "solution": "Total CP = 6000\\nTotal SP = 5500\\nLoss% = 8.33%",
+        "q_img": "${sampleWebpBase64}",
+        "a_img": "${sampleWebpBase64}"
+      },
+      {
+        "id": 2,
+        "topic": "Discount",
+        "question": "Text-only question without images",
+        "options": {"a": "10%", "b": "20%", "c": "25%", "d": "30%"},
+        "correct": "c",
+        "solution": "Direct text solution.",
+        "q_img": "",
+        "a_img": ""
+      }
+    ];
+  </script></body></html>`;
+
+  await prepare(page, { surface: 'obsidian', accent: 'blue' });
+  await page.getByRole('button', { name: 'Maths', exact: false }).first().click();
+  await page.getByRole('button', { name: /^QA Maths/ }).click();
+
+  await page.locator('input[type=file][accept*=".html"]').setInputFiles({
+    name: 'Profit_Loss_Parmar.html',
+    mimeType: 'text/html',
+    buffer: Buffer.from(html),
+  });
+
+  const card = page.locator('.document-card').filter({ hasText: 'Profit Loss Parmar' });
+  await expect(card).toBeVisible();
+  await expect(card.getByText('2 questions · ready')).toBeVisible();
+  await card.getByRole('button', { name: 'Practice', exact: true }).click();
+
+  await expect(page.getByText('Basic Profit & Loss')).toBeVisible();
+  const qToggle = page.getByRole('button', { name: 'Show Question Image', exact: true });
+  await expect(qToggle).toBeVisible();
+  await qToggle.click();
+  await expect(page.getByRole('button', { name: 'Hide Question Image', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: /Zoom Question 1 image/ }).click();
+  await expect(page.getByRole('dialog', { name: 'Question 1 image' })).toBeVisible();
+  await page.getByRole('button', { name: 'Close zoomed image' }).click();
+
+  await page.getByRole('radio', { name: /8\.33% loss/ }).click();
+  const aToggle = page.getByRole('button', { name: 'Show Answer Image', exact: true });
+  await expect(aToggle).toBeVisible();
+  await aToggle.click();
+  await expect(page.getByRole('button', { name: 'Hide Answer Image', exact: true })).toBeVisible();
+  await review(page, info, 'html-practice-qa-images');
+
+  // Next question is text-only: no image toggles rendered
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  await expect(page.getByText('Text-only question without images')).toBeVisible();
+  await expect(page.getByRole('button', { name: /Show Question Image/ })).toHaveCount(0);
+
+  // Create a Quiz Mode session from the imported HTML bank
+  await page.locator('.folder-nav').getByRole('button', { name: 'Tests', exact: true }).click();
+  await page.getByRole('checkbox', { name: /Profit Loss Parmar/ }).check();
+  await page.getByLabel('Choose questions').fill('1 to 2');
+  await page.getByRole('button', { name: 'Create test', exact: true }).click();
+  const setup = page.getByRole('dialog');
+  await setup.getByRole('radio', { name: /Quiz Mode/ }).click();
+  await setup.getByRole('button', { name: 'Create quiz', exact: true }).click();
+
+  const quizCard = page.locator('.test-card').filter({ hasText: 'Quiz Mode · Untimed' });
+  await expect(quizCard).toBeVisible();
+  await quizCard.getByRole('button', { name: 'Start quiz', exact: true }).click();
+  await expect(page.getByText('Quiz Mode · Untimed · No score')).toBeVisible();
+  await expect(page.getByRole('timer')).toHaveCount(0);
+  await page.getByRole('radio', { name: /8\.33% loss/ }).click();
+  await expect(page.locator('.answer-note')).toContainText('Correct');
+  await review(page, info, 'quiz-mode-instant-reveal');
+});
+
+test('PDF upload opens Extraction Choice Sheet defaulting to Without AI with Q&A images toggle', async ({
+  page,
+}, info) => {
+  await prepare(page, { surface: 'obsidian', accent: 'blue' });
+  await page.getByRole('button', { name: 'Maths', exact: false }).first().click();
+  await page.getByRole('button', { name: /^QA Maths/ }).click();
+
+  await page.locator('input[type=file][accept*=".pdf"]').setInputFiles({
+    name: 'Algebra_Practice.pdf',
+    mimeType: 'application/pdf',
+    buffer: Buffer.from('%PDF-1.4\n%fake'),
+  });
+
+  const sheet = page.getByRole('dialog', { name: 'PDF Extraction Options' });
+  await expect(sheet).toBeVisible();
+  await expect(sheet.getByRole('radio', { name: /Without AI/ })).toBeChecked();
+  await expect(
+    sheet.getByRole('switch', { name: /Extract Question and Answer images too/ }),
+  ).toBeChecked();
+  await sheet.getByRole('radio', { name: /With AI/ }).click();
+  await expect(sheet.getByRole('button', { name: /Image Extract/ })).toBeVisible();
+  await expect(sheet.getByRole('button', { name: /Normal Text Extract/ })).toBeVisible();
+  await sheet.getByRole('radio', { name: /Without AI/ }).click();
+  await review(page, info, 'pdf-extraction-choice-sheet');
+  await sheet.getByRole('button', { name: 'Cancel', exact: true }).click();
 });
 
 test('adds image flashcards and navigates the slide viewer', async ({ page }) => {

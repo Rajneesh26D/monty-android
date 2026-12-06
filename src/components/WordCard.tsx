@@ -1,6 +1,7 @@
-import { useRef } from 'react';
-import { Bookmark, Pencil, Sparkles } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { Bookmark, Image as ImageIcon, Pencil, Sparkles } from 'lucide-react';
 import { VocabularyImage } from './VocabularyImage';
+import { PdfCropImage } from './PdfCropImage';
 import { triggerHaptic } from '../services/haptics';
 import type { Entry } from '../../shared/types';
 export function BookmarkButton({ saved, onClick }: { saved: boolean; onClick: () => void }) {
@@ -32,6 +33,9 @@ export function WordCard({
   onEdit?: () => void;
 }) {
   const card = useRef<HTMLElement>(null);
+  const [showSourceImage, setShowSourceImage] = useState(false);
+  const [showAnswerImage, setShowAnswerImage] = useState(false);
+  const docId = sourceDocumentId ?? entry.sources[0]?.documentId;
   return (
     <article ref={card} className="word-card" data-study-id={entry.id}>
       <div className="card-heading">
@@ -52,6 +56,48 @@ export function WordCard({
         sourceDocumentId={sourceDocumentId}
         card={card}
       />
+      {(entry.sourceRegion || entry.answerRegion) && (
+        <div className="qa-image-toggles">
+          {entry.sourceRegion && (
+            <button
+              type="button"
+              className="text-button qa-image-toggle"
+              aria-expanded={showSourceImage}
+              onClick={() => setShowSourceImage((v) => !v)}
+            >
+              <ImageIcon size={14} /> {showSourceImage ? 'Hide Question Image' : 'Show Question Image'}
+            </button>
+          )}
+          {entry.answerRegion && (
+            <button
+              type="button"
+              className="text-button qa-image-toggle"
+              aria-expanded={showAnswerImage}
+              onClick={() => setShowAnswerImage((v) => !v)}
+            >
+              <ImageIcon size={14} /> {showAnswerImage ? 'Hide Answer Image' : 'Show Answer Image'}
+            </button>
+          )}
+        </div>
+      )}
+      {showSourceImage && entry.sourceRegion && (
+        <PdfCropImage
+          region={entry.sourceRegion}
+          attachmentId={docId}
+          itemKeyPrefix={entry.id}
+          alt={`Question image for ${entry.word}`}
+          caption={`PDF page ${entry.sourceRegion.page}`}
+        />
+      )}
+      {showAnswerImage && entry.answerRegion && (
+        <PdfCropImage
+          region={entry.answerRegion}
+          attachmentId={docId}
+          itemKeyPrefix={`${entry.id}-ans`}
+          alt={`Answer image for ${entry.word}`}
+          caption={`PDF page ${entry.answerRegion.page}`}
+        />
+      )}
       <div className="meaning">
         <h3>Meaning</h3>
         <p>{entry.meaningEn || <span className="muted">Not provided</span>}</p>

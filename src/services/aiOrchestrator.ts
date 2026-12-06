@@ -19,6 +19,48 @@ import {
   type AiPageInput,
 } from './aiTransport';
 
+export type CloudProviderId = 'gemini' | 'inferx' | 'openrouter';
+
+/**
+ * Session-scoped fallback tracker shared across all page/panel batches of a single
+ * import, recovery, or AI-verification run. Prevents repeated retries against
+ * already-exhausted models, personal agents, or cloud providers.
+ */
+export class AiSessionTracker {
+  readonly exhaustedModels = new Set<string>();
+  readonly exhaustedAgents = new Set<string>();
+  readonly exhaustedCloudProviders = new Set<CloudProviderId>();
+  localAgentsExhausted = false;
+
+  isModelExhausted(agentId: string, modelId: string): boolean {
+    return this.exhaustedModels.has(`${agentId}:${modelId}`);
+  }
+
+  markModelExhausted(agentId: string, modelId: string): void {
+    this.exhaustedModels.add(`${agentId}:${modelId}`);
+  }
+
+  isAgentExhausted(agentId: string): boolean {
+    return this.exhaustedAgents.has(agentId);
+  }
+
+  markAgentExhausted(agentId: string): void {
+    this.exhaustedAgents.add(agentId);
+  }
+
+  isCloudProviderExhausted(provider: CloudProviderId): boolean {
+    return this.exhaustedCloudProviders.has(provider);
+  }
+
+  markCloudProviderExhausted(provider: CloudProviderId): void {
+    this.exhaustedCloudProviders.add(provider);
+  }
+}
+
+export function createAiSessionTracker(): AiSessionTracker {
+  return new AiSessionTracker();
+}
+
 export interface AgentAttemptLog {
   agentLabel: string;
   providerId: ProviderId;
@@ -162,7 +204,9 @@ export async function runWithAgentFallback<T>(options: {
   signal?: AbortSignal;
   agentsOverride?: ConfiguredAgent[];
   timeoutMsOverride?: number;
+  sessionTracker?: AiSessionTracker;
 }): Promise<{ result: T; agentLabel: string; modelUsed: string; history: AgentAttemptLog[] }> {
+  const tracker = options.sessionTracker;
   const vault = await loadAiVault();
   const agents = sortAgents(
     (options.agentsOverride ?? vault.agents).filter(
@@ -175,20 +219,58 @@ export async function runWithAgentFallback<T>(options: {
   const visionNeeded = pages.some((p) => !!p.image);
   const history: AgentAttemptLog[] = [];
 
+  if (tracker?.localAgentsExhausted) {
+    const msg = 'All configured personal AI agents were already exhausted in this session.';
+    emitAgentStatus({
+      active: false,
+      taskLabel: options.taskLabel,
+      phase: 'failed',
+      message: msg,
+      attempt: 0,
+      maxAttempts: maxAttemptsPerModel,
+      history,
+    });
+    throw new AggregateAgentError(msg, history);
+  }
+
   for (const agent of agents) {
     if (options.signal?.aborted) throw new Error('Operation paused by user.');
+    if (tracker?.isAgentExhausted(agent.id)) {
+      history.push({
+        agentLabel: agent.label,
+        providerId: agent.providerId,
+        model: agent.model,
+        attempt: 0,
+        status: 'skipped',
+        detail: 'Agent exhausted earlier in this session',
+      });
+      continue;
+    }
     const spec = getProviderSpec(agent.providerId);
     const models = await resolveCandidateModels(agent, visionNeeded);
     let agentAuthFailed = false;
+    const visionSkippedModels = new Set<string>();
 
     for (const model of models) {
       if (agentAuthFailed) break;
       if (options.signal?.aborted) throw new Error('Operation paused by user.');
+      if (tracker?.isModelExhausted(agent.id, model)) {
+        history.push({
+          agentLabel: agent.label,
+          providerId: agent.providerId,
+          model,
+          attempt: 0,
+          status: 'skipped',
+          detail: 'Model exhausted earlier in this session',
+        });
+        continue;
+      }
       if (
         visionNeeded &&
         !isModelVisionCapable(spec, model) &&
         !(spec.id === 'openrouter' && isOpenRouterModelVisionCapable(model))
       ) {
+        visionSkippedModels.add(model);
         history.push({
           agentLabel: agent.label,
           providerId: agent.providerId,
@@ -280,13 +362,20 @@ export async function runWithAgentFallback<T>(options: {
             err instanceof ProviderCallError &&
             err.kind === 'provider' &&
             (err.status === 400 || err.status === 200);
+          const isRate = err instanceof ProviderCallError && err.kind === 'rate';
+          const isDailyQuota =
+            isRate && /daily|per[- ]day|free-models-per-day|quota/i.test(msg);
           // In multi-model cascade mode, advance immediately on 429 rate limits instead of sleeping and hammering the same rate-limited model twice.
           const skipSameModelRetry =
             isAuth ||
             isNotFound ||
             isBadRequest ||
-            (models.length > 1 && err instanceof ProviderCallError && err.kind === 'rate');
-          if (isAuth) agentAuthFailed = true;
+            isDailyQuota ||
+            (models.length > 1 && isRate);
+          if (isAuth || (agent.providerId === 'openrouter' && isDailyQuota)) {
+            agentAuthFailed = true;
+            tracker?.markAgentExhausted(agent.id);
+          }
           history.push({
             agentLabel: agent.label,
             providerId: agent.providerId,
@@ -297,6 +386,9 @@ export async function runWithAgentFallback<T>(options: {
             detail: msg,
           });
           if (skipSameModelRetry || attempt >= maxAttemptsPerModel) {
+            if (err instanceof ProviderCallError && err.kind !== 'output') {
+              tracker?.markModelExhausted(agent.id, model);
+            }
             if (!options.agentsOverride) {
               void recordAgentUsage(agent.id, {
                 ok: false,
@@ -312,6 +404,21 @@ export async function runWithAgentFallback<T>(options: {
         }
       }
     }
+
+    if (tracker) {
+      const nonVisionModels = models.filter((m) => !visionSkippedModels.has(m));
+      if (
+        agentAuthFailed ||
+        (nonVisionModels.length > 0 &&
+          nonVisionModels.every((m) => tracker.isModelExhausted(agent.id, m)))
+      ) {
+        tracker.markAgentExhausted(agent.id);
+      }
+    }
+  }
+
+  if (tracker && agents.length > 0 && agents.every((a) => tracker.isAgentExhausted(a.id))) {
+    tracker.localAgentsExhausted = true;
   }
 
   const summary = history.length

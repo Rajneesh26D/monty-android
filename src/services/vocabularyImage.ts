@@ -1,8 +1,8 @@
 import type { SourceRef } from '../../shared/types';
 import type { Bounds } from '../pdf/graphics';
 import { positionedLines, type PageData } from '../pdf/parser';
-import { openPdf } from '../pdf/reader';
-import { readAttachment, readJob, readPdf, saveJob } from '../storage/repository';
+import { acquirePdfSession } from './pdfSession';
+import { readJob, saveJob } from '../storage/repository';
 
 function illustration(page: PageData, images: Bounds[], word: string): Bounds | undefined {
   const wordKey = word.normalize('NFKC').toLowerCase().replace(/[’`]/g, "'");
@@ -66,10 +66,7 @@ async function drain() {
   try {
     while (pending.length) {
       const id = pending[0].source.documentId;
-      const bytes = (await readPdf(id)) ?? (await readAttachment(id));
-      const pdf = bytes
-        ? await openPdf(bytes).catch(() => undefined)
-        : undefined;
+      const session = await acquirePdfSession(id, { legacy: true }).catch(() => undefined);
       try {
         for (let i = 0; i < pending.length;) {
           const job = pending[i];
@@ -79,12 +76,12 @@ async function drain() {
           }
           pending.splice(i, 1);
           let result: string | null = null;
-          if (pdf) {
+          if (session) {
             try {
               const n = job.source.page;
-              const page = await pdf.page(n);
-              const bounds = illustration(page, (await pdf.graphics(n)).images, job.word);
-              if (bounds) result = await pdf.image(n, bounds);
+              const page = await session.page(n);
+              const bounds = illustration(page, (await session.graphics(n)).images, job.word);
+              if (bounds) result = await session.image(n, bounds);
               if (result) await saveJob(job.key, result);
             } catch {
               // The word remains usable if an original image is unavailable.
@@ -93,7 +90,7 @@ async function drain() {
           job.resolve(result);
         }
       } finally {
-        await pdf?.close().catch(() => {});
+        await session?.release().catch(() => {});
       }
     }
   } finally {

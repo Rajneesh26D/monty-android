@@ -1,5 +1,5 @@
 import { readingSchema } from './reading';
-import { workspaceSchema, clockSchema, MAX_TIMER_MINUTES } from './monty';
+import { workspaceSchema, clockSchema, pdfRegionSchema, MAX_TIMER_MINUTES } from './monty';
 import { attemptOrderFields, quizCustomizationSchema } from './quiz-customization';
 import { z } from 'zod';
 import { relationSchema } from './validation';
@@ -14,6 +14,8 @@ const entry = z.object({
   example: z.string(),
   sources: z.array(z.object({ documentId: z.string(), page: z.number().int().positive() })),
   origins: z.record(z.string(), z.enum(['pdf', 'ai', 'edited'])),
+  sourceRegion: pdfRegionSchema.optional(),
+  answerRegion: pdfRegionSchema.optional(),
 });
 const answers = z.record(z.string(), z.record(z.string(), z.enum(['syn', 'ant'])));
 const question = z.object({
@@ -41,6 +43,7 @@ const quiz = z.object({
   customization: quizCustomizationSchema.optional(),
   selectionNumbers: z.array(z.number().int().positive()).optional(),
   durationMinutes: z.number().int().min(0).max(MAX_TIMER_MINUTES).optional(),
+  mode: z.enum(['test', 'quiz']).optional(),
   latest: z
     .object({
       completedAt: z.number(),

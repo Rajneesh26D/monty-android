@@ -6,6 +6,9 @@ import {
   runWithAgentFallback,
   emitAgentStatus,
   getLastSuccessfulAgent,
+  AggregateAgentError,
+  type AiSessionTracker,
+  type CloudProviderId,
 } from './aiOrchestrator';
 import { PRIORITY, validateOutput } from '../../server/models';
 import { SYSTEM_PROMPT, DISCOVERY_PROMPT, ENRICH_PROMPT } from '../../server/prompt';
@@ -18,6 +21,58 @@ import {
 // Avoid newer AbortSignal static methods: Android 7-era WebViews only have
 // AbortController and abort events. Always release the timer and listener.
 const CLOUD_AGENT_CHAIN = ['Gemini', 'InferX', 'OpenRouter'];
+const ALL_CLOUD_PROVIDERS: readonly CloudProviderId[] = ['gemini', 'inferx', 'openrouter'];
+
+export interface UnresolvedAiReport {
+  unresolvedQuestions: number[];
+  unresolvedPages: number[];
+  failureSummary: string;
+}
+
+export class CloudRequestError extends Error {
+  failedCloudProviders?: CloudProviderId[];
+  status?: number;
+  constructor(message: string, options?: { failedCloudProviders?: CloudProviderId[]; status?: number }) {
+    super(message);
+    this.failedCloudProviders = options?.failedCloudProviders;
+    this.status = options?.status;
+  }
+}
+
+export function formatUnresolvedReport(report: UnresolvedAiReport): string {
+  const parts: string[] = [];
+  if (report.unresolvedQuestions.length)
+    parts.push(`Unresolved questions: ${report.unresolvedQuestions.join(', ')}`);
+  if (report.unresolvedPages.length)
+    parts.push(`Unresolved pages: ${report.unresolvedPages.join(', ')}`);
+  if (report.failureSummary) parts.push(report.failureSummary);
+  return parts.join(' · ');
+}
+
+function recordCloudFailures(
+  tracker: AiSessionTracker | undefined,
+  failed?: CloudProviderId[],
+  fallbackToAllRemaining?: boolean,
+) {
+  if (!tracker) return;
+  if (failed?.length) {
+    for (const p of failed) tracker.markCloudProviderExhausted(p);
+  } else if (fallbackToAllRemaining) {
+    for (const p of ALL_CLOUD_PROVIDERS) tracker.markCloudProviderExhausted(p);
+  }
+}
+
+function skipCloudList(
+  retired: CloudProviderId[] | undefined,
+  tracker?: AiSessionTracker,
+): CloudProviderId[] {
+  return [
+    ...new Set([
+      ...(retired ?? []),
+      ...(tracker ? [...tracker.exhaustedCloudProviders] : []),
+    ]),
+  ];
+}
 
 function emitCloudPhaseStatus(options: {
   taskLabel: string;
@@ -106,7 +161,15 @@ async function request(
         ? await siteFetch(url.slice(5), options)
         : await fetch(url, options);
     const json = await r.json();
-    if (!r.ok) throw new Error(json.error || 'The service is unavailable. Retry later.');
+    if (!r.ok) {
+      const failed = Array.isArray(json.failedCloudProviders)
+        ? (json.failedCloudProviders as CloudProviderId[])
+        : undefined;
+      throw new CloudRequestError(
+        json.error || 'The service is unavailable. Retry later.',
+        { failedCloudProviders: failed, status: r.status },
+      );
+    }
     return json;
   } catch (e) {
     if (expired) throw new Error('The request timed out. Your import progress is saved.');
@@ -135,9 +198,16 @@ export async function connectBackend(address: string, code: string) {
   await setToken(json.token);
   return url;
 }
-export async function processBatch(url: string, input: ProcessRequest, signal?: AbortSignal) {
+export async function processBatch(
+  url: string,
+  input: ProcessRequest,
+  signal?: AbortSignal,
+  sessionTracker?: AiSessionTracker,
+) {
   const vault = await loadAiVault();
-  const hasLocalAgents = vault.agents.some((a) => a.enabled && !a.retired && a.apiKey.trim());
+  const hasLocalAgents =
+    !sessionTracker?.localAgentsExhausted &&
+    vault.agents.some((a) => a.enabled && !a.retired && a.apiKey.trim());
   let localError: unknown;
   if (hasLocalAgents) {
     try {
@@ -164,6 +234,7 @@ export async function processBatch(url: string, input: ProcessRequest, signal?: 
         ),
         pages,
         signal,
+        sessionTracker,
         validate: (raw) => validateOutput(raw, input),
       });
       return input.mode === 'discover'
@@ -174,38 +245,56 @@ export async function processBatch(url: string, input: ProcessRequest, signal?: 
       localError = err;
     }
   }
-  const allCloudRetired =
-    (['gemini', 'inferx', 'openrouter'] as const).every((id) =>
-      vault.prefs.retiredCloudProviders?.includes(id),
-    );
+  const skipCloudProviders = skipCloudList(vault.prefs.retiredCloudProviders, sessionTracker);
+  const allCloudRetired = ALL_CLOUD_PROVIDERS.every((id) => skipCloudProviders.includes(id));
   if (allCloudRetired) {
-    throw localError ?? new Error('All cloud and local AI agents are retired. Reactivate an agent in AI Agents Dashboard.');
+    throw (
+      localError ??
+      new AggregateAgentError(
+        'All cloud and local AI agents are retired or exhausted for this session. Reactivate an agent in AI Agents Dashboard or edit manually.',
+        [],
+      )
+    );
   }
+  const cloudPayload = skipCloudProviders.length ? { ...input, skipCloudProviders } : input;
   if (import.meta.env.VITE_HOSTED === 'true' || mobileCloud) {
     try {
-      const json = await request('/api/process', input, {}, 330000, signal);
+      const json = await request('/api/process', cloudPayload, {}, 330000, signal);
+      recordCloudFailures(sessionTracker, json?.failedCloudProviders);
       return input.mode === 'discover' ? discoverySchema.parse(json) : aiResponseSchema.parse(json);
     } catch (backendError) {
+      recordCloudFailures(
+        sessionTracker,
+        backendError instanceof CloudRequestError ? backendError.failedCloudProviders : undefined,
+        true,
+      );
       throw localError ?? backendError;
     }
   }
   const token = await getToken();
   if (!url || !token) {
     if (localError) throw localError;
-    throw new Error(
+    throw new AggregateAgentError(
       'Add an AI API key in Settings → AI Providers, or connect the free backend to fill missing information.',
+      [],
     );
   }
   try {
     const json = await request(
       normalizeBackend(url) + '/process',
-      input,
+      cloudPayload,
       { Authorization: `Bearer ${token}` },
       330000,
       signal,
     );
+    recordCloudFailures(sessionTracker, json?.failedCloudProviders);
     return input.mode === 'discover' ? discoverySchema.parse(json) : aiResponseSchema.parse(json);
   } catch (backendError) {
+    recordCloudFailures(
+      sessionTracker,
+      backendError instanceof CloudRequestError ? backendError.failedCloudProviders : undefined,
+      true,
+    );
     throw localError ?? backendError;
   }
 }
@@ -217,11 +306,14 @@ export async function extractGeneral(
     priorLocalError?: Error;
   },
   signal?: AbortSignal,
+  sessionTracker?: AiSessionTracker,
 ) {
   const { customPrompt, skipLocalAgents, priorLocalError, ...payload } = input;
   const vault = await loadAiVault();
   const hasLocalAgents =
-    !skipLocalAgents && vault.agents.some((a) => a.enabled && !a.retired && a.apiKey.trim());
+    !skipLocalAgents &&
+    !sessionTracker?.localAgentsExhausted &&
+    vault.agents.some((a) => a.enabled && !a.retired && a.apiKey.trim());
   let localError: unknown = priorLocalError;
   if (hasLocalAgents) {
     try {
@@ -235,6 +327,7 @@ export async function extractGeneral(
         pages: payload.pages,
         maxTokens: 10000,
         signal,
+        sessionTracker,
         validate: (raw) => validateGeneral(raw, payload),
       });
       return result;
@@ -243,17 +336,22 @@ export async function extractGeneral(
       localError = err;
     }
   }
-  const allCloudRetired =
-    (['gemini', 'inferx', 'openrouter'] as const).every((id) =>
-      vault.prefs.retiredCloudProviders?.includes(id),
-    );
+  const skipCloudProviders = skipCloudList(vault.prefs.retiredCloudProviders, sessionTracker);
+  const allCloudRetired = ALL_CLOUD_PROVIDERS.every((id) => skipCloudProviders.includes(id));
   if (allCloudRetired) {
-    throw localError ?? new Error('All cloud and local AI agents are retired. Reactivate an agent in AI Agents Dashboard.');
+    throw (
+      localError ??
+      new AggregateAgentError(
+        'All cloud and local AI agents are retired or exhausted for this session. Reactivate an agent in AI Agents Dashboard or edit manually.',
+        [],
+      )
+    );
   }
   if (import.meta.env.VITE_OFFLINE === 'true') {
     if (localError) throw localError;
-    throw new Error(
+    throw new AggregateAgentError(
       'Add an AI API key in Settings → AI Providers, or use the online app to extract PDFs.',
+      [],
     );
   }
   try {
@@ -264,10 +362,14 @@ export async function extractGeneral(
       taskLabel: `Extract ${payload.area} content`,
       phase: 'running',
     });
+    const basePayload = {
+      ...payload,
+      ...(skipCloudProviders.length ? { skipCloudProviders } : {}),
+    };
     const cloudPayload = customPrompt?.trim()
       ? {
-          ...payload,
-          pages: payload.pages.map((page, index) =>
+          ...basePayload,
+          pages: basePayload.pages.map((page, index) =>
             index === 0
               ? {
                   ...page,
@@ -279,10 +381,11 @@ export async function extractGeneral(
               : page,
           ),
         }
-      : payload;
+      : basePayload;
     const json = await request('/api/extract', cloudPayload, {}, 180000, signal);
     const { generalOutputSchema } = await import('../../shared/general');
     const parsed = generalOutputSchema.parse(json);
+    recordCloudFailures(sessionTracker, parsed.failedCloudProviders);
     emitCloudPhaseStatus({
       taskLabel: `Extract ${payload.area} content`,
       phase: 'succeeded',
@@ -291,6 +394,11 @@ export async function extractGeneral(
     });
     return parsed;
   } catch (backendError) {
+    recordCloudFailures(
+      sessionTracker,
+      backendError instanceof CloudRequestError ? backendError.failedCloudProviders : undefined,
+      true,
+    );
     emitCloudPhaseStatus({
       taskLabel: `Extract ${payload.area} content`,
       phase: 'failed',
@@ -303,9 +411,12 @@ export async function extractGeneral(
 export async function extractMaths(
   input: import('../../shared/maths-extraction').MathsRequest,
   signal?: AbortSignal,
+  sessionTracker?: AiSessionTracker,
 ) {
   const vault = await loadAiVault();
-  const hasLocalAgents = vault.agents.some((a) => a.enabled && !a.retired && a.apiKey.trim());
+  const hasLocalAgents =
+    !sessionTracker?.localAgentsExhausted &&
+    vault.agents.some((a) => a.enabled && !a.retired && a.apiKey.trim());
   let localError: unknown;
   if (hasLocalAgents) {
     try {
@@ -317,6 +428,7 @@ export async function extractMaths(
         pages,
         maxTokens: 10000,
         signal,
+        sessionTracker,
         validate: (raw) => validatePartialQuestions(raw, input),
       });
       return result;
@@ -325,21 +437,27 @@ export async function extractMaths(
       localError = err;
     }
   }
-  const allCloudRetired =
-    (['gemini', 'inferx', 'openrouter'] as const).every((id) =>
-      vault.prefs.retiredCloudProviders?.includes(id),
-    );
+  const skipCloudProviders = skipCloudList(vault.prefs.retiredCloudProviders, sessionTracker);
+  const allCloudRetired = ALL_CLOUD_PROVIDERS.every((id) => skipCloudProviders.includes(id));
   if (allCloudRetired) {
-    throw localError ?? new Error('All cloud and local AI agents are retired. Reactivate an agent in AI Agents Dashboard.');
+    throw (
+      localError ??
+      new AggregateAgentError(
+        'All cloud and local AI agents are retired or exhausted for this session. Reactivate an agent in AI Agents Dashboard or edit manually.',
+        [],
+      )
+    );
   }
   try {
     emitCloudPhaseStatus({
       taskLabel: 'Recover maths questions',
       phase: 'running',
     });
-    const json = await request('/api/extract', input, {}, 150000, signal);
+    const cloudPayload = skipCloudProviders.length ? { ...input, skipCloudProviders } : input;
+    const json = await request('/api/extract', cloudPayload, {}, 150000, signal);
     const { mathsOutputSchema } = await import('../../shared/maths-extraction');
     const parsed = mathsOutputSchema.parse(json);
+    recordCloudFailures(sessionTracker, parsed.failedCloudProviders);
     emitCloudPhaseStatus({
       taskLabel: 'Recover maths questions',
       phase: 'succeeded',
@@ -348,6 +466,11 @@ export async function extractMaths(
     });
     return parsed;
   } catch (backendError) {
+    recordCloudFailures(
+      sessionTracker,
+      backendError instanceof CloudRequestError ? backendError.failedCloudProviders : undefined,
+      true,
+    );
     emitCloudPhaseStatus({
       taskLabel: 'Recover maths questions',
       phase: 'failed',
@@ -479,6 +602,7 @@ export async function runCustomJsonAi<T>(options: {
   maxTokens?: number;
   validate: (raw: unknown) => T;
   signal?: AbortSignal;
+  sessionTracker?: AiSessionTracker;
 }): Promise<{ result: T; agentLabel: string; modelUsed: string }> {
   const { result, agentLabel, modelUsed } = await runWithAgentFallback({
     taskLabel: options.taskLabel,
@@ -487,6 +611,7 @@ export async function runCustomJsonAi<T>(options: {
     pages: options.pages,
     maxTokens: options.maxTokens ?? 8000,
     signal: options.signal,
+    sessionTracker: options.sessionTracker,
     validate: (raw) => options.validate(raw),
   });
   return { result, agentLabel, modelUsed };

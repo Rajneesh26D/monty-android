@@ -2,7 +2,11 @@ import { z } from 'zod';
 import type { Area, Bank, MCQ, StudyItem } from '../../../shared/monty';
 import type { Progress } from '../../services/importer';
 import { runCustomJsonAi } from '../../services/api';
-import { AggregateAgentError } from '../../services/aiOrchestrator';
+import {
+  AggregateAgentError,
+  createAiSessionTracker,
+  type AiSessionTracker,
+} from '../../services/aiOrchestrator';
 import { loadAiVault } from '../../services/aiKeys';
 import type { PageData } from '../parser';
 import { normaliseQuestionOptions } from '../optionSplit';
@@ -85,10 +89,12 @@ export async function planPdfExtractionStrategy(options: {
   extraction: ExtractionOptions;
   pdf: Awaited<ReturnType<typeof openPdf>>;
   signal?: AbortSignal;
+  sessionTracker?: AiSessionTracker;
 }): Promise<AiStrategyPlan | null> {
-  const { pages, area, extraction, pdf, signal } = options;
+  const { pages, area, extraction, pdf, signal, sessionTracker } = options;
   const vault = await loadAiVault();
-  if (!vault.agents.some((a) => a.enabled && a.apiKey.trim())) return null;
+  if (sessionTracker?.localAgentsExhausted || !vault.agents.some((a) => a.enabled && !a.retired && a.apiKey.trim()))
+    return null;
   const samplePages = pages.slice(0, Math.min(2, pages.length));
   const systemPrompt = `You are a PDF layout & extractor routing agent for an Indian exam prep app (subject: ${area}).
 Inspect the sample PDF pages (text + images) and the user's extraction instructions, then pick the best strategy:
@@ -122,6 +128,7 @@ Return strict JSON matching: {"chosenExtractor":"...","reason":"...","grid":{"co
       pages: sampleInputs,
       maxTokens: 2048,
       signal,
+      sessionTracker,
       validate: (raw) => aiStrategyPlanSchema.parse(raw),
     });
     return result;
@@ -143,9 +150,11 @@ export async function runAiGuidedExtractor(options: {
   strategyLabel: string;
   customPrompt: string;
   captureVisualCrops: boolean;
+  includeImages?: boolean;
   pdf: Awaited<ReturnType<typeof openPdf>>;
   progress: Progress;
   signal?: AbortSignal;
+  sessionTracker?: AiSessionTracker;
 }): Promise<Bank> {
   const {
     pages,
@@ -155,10 +164,13 @@ export async function runAiGuidedExtractor(options: {
     strategyLabel,
     customPrompt,
     captureVisualCrops,
+    includeImages = true,
     pdf,
     progress,
     signal,
+    sessionTracker,
   } = options;
+  const session = sessionTracker ?? createAiSessionTracker();
 
   const useful = pages.filter((p) => p.text.trim().length > 20 || p.hasVisualContent);
   const study: StudyItem[] = [];
@@ -191,7 +203,7 @@ Return strict JSON: {"study":[{"title":"...","text":"...","hindi":"","page":1,"b
           group.map(async (p) => ({
             number: p.number,
             text: readingText(p).slice(0, 24000),
-            image: await pdf.image(p.number, undefined, 1.6),
+            ...(includeImages ? { image: await pdf.image(p.number, undefined, 1.6) } : {}),
           })),
         );
         const res = await runCustomJsonAi({
@@ -201,6 +213,7 @@ Return strict JSON: {"study":[{"title":"...","text":"...","hindi":"","page":1,"b
           pages: inputs,
           maxTokens: 10000,
           signal,
+          sessionTracker: session,
           validate: (raw) => regionAwareOutputSchema.parse(raw),
         });
         result = res.result;
@@ -215,8 +228,9 @@ Return strict JSON: {"study":[{"title":"...","text":"...","hindi":"","page":1,"b
         // instead of repeating the full provider/model cascade across every remaining page.
         if (err instanceof AggregateAgentError) {
           if (i + BATCH < useful.length) {
+            const remainingPages = useful.slice(i + BATCH).map((p) => p.number);
             warnings.push(
-              `Stopped after all AI providers failed (${msg}). Fix or add an AI provider key, then retry.`,
+              `Unresolved pages ${remainingPages.join(', ')}: all AI providers failed (${msg}). Fix or add an AI provider key, or edit manually.`,
             );
           }
           break;

@@ -132,7 +132,13 @@ export async function runAI(
     ).filter((k) => !e[k].length),
   }));
   const pages = input.pages.map(({ number, text }) => ({ number, text }));
-  if (geminiKey) {
+  const skip = new Set(input.skipCloudProviders ?? []);
+  const failedCloudProviders: ('gemini' | 'inferx' | 'openrouter')[] = [];
+  const withFailed = <T extends Record<string, unknown>>(obj: T) =>
+    failedCloudProviders.length
+      ? { ...obj, failedCloudProviders: [...new Set(failedCloudProviders)] }
+      : obj;
+  if (geminiKey && !skip.has('gemini')) {
     await beforeCall();
     try {
       const raw = await geminiJSON(
@@ -143,12 +149,13 @@ export async function runAI(
         65000,
         input.pages,
       );
-      return { ...validateOutput(raw, input), model: 'gemini-flash-latest' };
+      return withFailed({ ...validateOutput(raw, input), model: 'gemini-flash-latest' });
     } catch (error) {
       logProviderFailure('Gemini Flash', error);
+      failedCloudProviders.push('gemini');
     }
   }
-  if (inferxKey && !vision) {
+  if (inferxKey && !skip.has('inferx') && !vision) {
     await beforeCall();
     try {
       const raw = await inferxJSON(
@@ -158,12 +165,17 @@ export async function runAI(
         fetcher,
         35000,
       );
-      return { ...validateOutput(raw, input), model: 'InferX DeepSeek' };
+      return withFailed({ ...validateOutput(raw, input), model: 'InferX DeepSeek' });
     } catch (error) {
       logProviderFailure('InferX', error);
+      failedCloudProviders.push('inferx');
     }
   }
-  if (!key) throw new APIError(503, 'AI could not finish this batch. Your import is saved.');
+  if (!key || skip.has('openrouter')) {
+    const err = new APIError(503, 'AI could not finish this batch. Your import is saved.');
+    err.failedCloudProviders = [...new Set(failedCloudProviders)];
+    throw err;
+  }
   const models = await freeModels(fetcher);
   const ranked = [
     ...PRIORITY.map((id) => models.find((m) => m.id === id)).filter((m): m is Model => !!m),
@@ -270,10 +282,13 @@ export async function runAI(
         continue;
       }
       const result = validateOutput(parseModelJSON(text), input);
-      return { ...result, model: model.id };
+      return withFailed({ ...result, model: model.id });
     } catch (e) {
-      if (e instanceof APIError)
+      if (e instanceof APIError) {
+        if (e.status === 401 || e.status === 429) failedCloudProviders.push('openrouter');
+        e.failedCloudProviders = [...new Set(failedCloudProviders)];
         throw e; /* A timeout or invalid response advances to the next free model. */
+      }
       if (e instanceof Error && /Timeout|Abort/.test(e.name)) failures.timeout++;
       else failures.output++;
       console.warn('AI attempt failed', {
@@ -282,7 +297,8 @@ export async function runAI(
       });
     }
   }
-  throw new APIError(
+  failedCloudProviders.push('openrouter');
+  const err = new APIError(
     failures.rate && !failures.output ? 429 : 503,
     failures.rate && !failures.output
       ? 'Free providers are busy or temporarily rate-limited (this does not necessarily mean your daily limit). Your words are saved; retry shortly.'
@@ -291,4 +307,6 @@ export async function runAI(
         : 'Free providers did not respond in time. Your words are saved; retry shortly.',
     failures.rate ? 60 : undefined,
   );
+  err.failedCloudProviders = [...new Set(failedCloudProviders)];
+  throw err;
 }

@@ -138,6 +138,8 @@ it('the real grammar import uses local questions and recovers only a failed ques
       state = fn(state);
     },
     () => {},
+    undefined,
+    { mode: 'default', engine: 'with-ai', captureVisualCrops: true },
   );
   expect(mocks.general).not.toHaveBeenCalled();
   expect(mocks.extract).toHaveBeenCalledOnce();
