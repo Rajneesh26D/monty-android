@@ -589,4 +589,13 @@ test('adds image flashcards and navigates the slide viewer', async ({ page }) =>
   await expect(viewer.getByRole('img', { name: 'Card two.png' })).toBeVisible();
   await viewer.getByRole('button', { name: /Previous/ }).click();
   await expect(viewer.getByRole('img', { name: 'Card one.png' })).toBeVisible();
+  await viewer.getByRole('button', { name: 'Close flashcards' }).click();
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'What shall we study?' })).toBeVisible();
+  await page.getByRole('button', { name: 'Maths', exact: false }).first().click();
+  await page.getByRole('button', { name: /^QA Maths/ }).click();
+  await page.getByRole('button', { name: 'Notes', exact: true }).click();
+  await page.getByRole('button', { name: 'Flashcards', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Open Card one.png' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Open Card two.png' })).toBeVisible();
 });
