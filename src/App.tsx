@@ -35,6 +35,7 @@ import {
   NotebookPen,
   StickyNote,
   ShieldCheck,
+  Layers,
 } from 'lucide-react';
 import { type Entry, type State, type QuizTest, type Kind } from '../shared/types';
 import { useStore } from './storage/useStore';
@@ -64,6 +65,7 @@ import { PdfCard } from './components/PdfCard';
 import { usePdfViewer } from './components/FileViewer';
 import { TransferBanner } from './components/TransferBanner';
 import { VocabularyExam } from './components/VocabularyExam';
+import { VocabFlashcards } from './components/VocabFlashcards';
 type Tab = 'library' | 'learn' | 'quiz' | 'results' | 'settings' | 'bookmarks' | 'notes';
 const date = (time: number) =>
   new Date(time).toLocaleString(undefined, {
@@ -108,7 +110,12 @@ export default function App({
     [analysisId, setAnalysisId] = useState<string | null>(null),
     [resultId, setResultId] = useState<string | null>(null),
     [editing, setEditing] = useState<Entry | null>(null),
-    [pendingPdfFiles, setPendingPdfFiles] = useState<File[]>([]);
+    [pendingPdfFiles, setPendingPdfFiles] = useState<File[]>([]),
+    [flashcards, setFlashcards] = useState<{
+      title: string;
+      sourceDocumentId: string;
+      entries: Entry[];
+    } | null>(null);
   const upload = useRef<HTMLInputElement>(null),
     controller = useRef<AbortController | null>(null),
     main = useRef<HTMLElement>(null);
@@ -797,6 +804,23 @@ export default function App({
                             </button>
                             <button
                               className="secondary"
+                              disabled={!doc.entryIds.length}
+                              onClick={() => {
+                                const deck = doc.entryIds
+                                  .map((id) => state.entries[id])
+                                  .filter((entry): entry is Entry => !!entry);
+                                if (!deck.length) return;
+                                setFlashcards({
+                                  title: doc.name,
+                                  sourceDocumentId: doc.id,
+                                  entries: deck,
+                                });
+                              }}
+                            >
+                              <Layers size={16} /> Learn as flashcard
+                            </button>
+                            <button
+                              className="secondary"
                               onClick={() => openPdf({ ...doc, legacy: true })}
                             >
                               Open PDF
@@ -1184,6 +1208,14 @@ export default function App({
           }
         }}
       />
+      {flashcards && (
+        <VocabFlashcards
+          title={flashcards.title}
+          sourceDocumentId={flashcards.sourceDocumentId}
+          entries={flashcards.entries}
+          onClose={() => setFlashcards(null)}
+        />
+      )}
     </div>
   );
 }

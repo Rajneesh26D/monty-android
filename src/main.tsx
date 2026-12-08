@@ -16,6 +16,7 @@ import './tokens.css';
 import './mobile-design.css';
 import './material.css';
 import './app-features.css';
+import './vocab-flashcards.css';
 import { initializeAppearance } from './services/appearance';
 document.documentElement.classList.add(
   Capacitor.isNativePlatform() ? 'platform-native' : 'platform-web',
