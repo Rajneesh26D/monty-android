@@ -1,5 +1,5 @@
 {
-  "versionCode": 20600,
-  "versionName": "2.6.0",
-  "notes": "AI session fallback tracker and unresolved reporting, non-AI-first PDF upload with ref-counted rendering and Q&A image regions, AI accuracy check mode, Quiz Mode vs Test Mode without forced timers, Parmar SSC HTML quiz & practice import with Q&A image toggles and lightbox zoom, and mobile overflow fixes for AI Agents Dashboard."
+  "versionCode": 20601,
+  "versionName": "2.6.1",
+  "notes": "English vocabulary flashcards: every Antonyms & Synonyms lecture now has a Learn as flashcard button. The card shows only the word until you double-tap it (or tap Show answer), then reveals the meaning, memory trick, synonyms, antonyms, example and PDF image. Previous/Next move through the lecture, and each new card starts hidden again."
 }
