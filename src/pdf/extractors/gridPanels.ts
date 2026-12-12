@@ -11,6 +11,7 @@ import { canUseConnectedCloudAi } from '../../services/cloud';
 import type { GeneralOutput } from '../../../shared/general';
 import { linesOf, type PageData } from '../parser';
 import { normaliseQuestionOptions, splitInlineOptions } from '../optionSplit';
+import { repairChoiceList } from '../../../shared/choice-repair';
 import { readingText } from '../readingText';
 import type { openPdf } from '../reader';
 import { readJob, saveJob } from '../../storage/repository';
@@ -231,7 +232,8 @@ function localFallbackPanelItem(
       choiceMatches.map((m) => m[0].trim()),
       0,
     );
-    if (split.options.length >= 2) {
+    const cleanedOptions = split.options.map((text) => text.trim()).filter(Boolean);
+    if (cleanedOptions.length >= 2) {
       const number = qMatch ? Number(qMatch[1]) : panel.index;
       const firstChoiceIdx = choiceMatches[0].index ?? 0;
       const lastChoice = choiceMatches[choiceMatches.length - 1];
@@ -248,10 +250,10 @@ function localFallbackPanelItem(
       const solMatch = afterChoices.match(
         /(?:^|\n)\s*(?:worked\s+)?(?:sol(?:ution)?|exp(?:lanation)?)\s*[:.\-–]\s*([\s\S]+)$/i,
       );
-      const options = split.options.slice(0, 8).map((text, idx) => ({
+      const options = cleanedOptions.slice(0, 8).map((text, idx) => ({
         id: String(idx),
         label: String.fromCharCode(65 + idx),
-        text: text.trim(),
+        text,
       }));
       let answerIdx = 0;
       let answerVerified = false;
@@ -355,7 +357,10 @@ function mapCloudOutputToPanels(
           (item) => item.page === panel.index && item.options.length >= 2,
         )
       : undefined;
-    if (question) {
+    const repaired = question
+      ? repairChoiceList(question.options, question.correctIndex)
+      : null;
+    if (question && repaired) {
       const sourceNumber = panel.text.match(/(?:^|\n)\s*Q\.?\s*(\d{1,4})\b/i);
       panels.push({
         panelIndex: panel.index,
@@ -370,8 +375,8 @@ function mapCloudOutputToPanels(
         hindi: study[0]?.hindi ?? '',
         questionNumber: sourceNumber ? Number(sourceNumber[1]) : panel.index,
         stem: question.stem,
-        options: question.options,
-        correctIndex: question.correctIndex,
+        options: repaired.options,
+        correctIndex: repaired.correctIndex,
         answerOrigin: question.generated ? 'ai' : 'pdf',
         explanation: question.explanation || question.sourceSolution?.text || '',
         solutionText: question.sourceSolution?.text || question.explanation || '',

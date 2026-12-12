@@ -4,6 +4,7 @@ import type { Entry } from '../../shared/types';
 import type { PageData } from '../pdf/parser';
 import { readingText } from '../pdf/readingText';
 import { normaliseQuestionOptions } from '../pdf/optionSplit';
+import { repairChoiceList } from '../../shared/choice-repair';
 import type { openPdf } from '../pdf/reader';
 import {
   AggregateAgentError,
@@ -21,7 +22,7 @@ const verifyMcqPatchSchema = z.object({
         accurate: z.boolean().default(true),
         stem: z.string().min(1).max(18000).optional(),
         passage: z.string().max(18000).optional(),
-        options: z.array(z.string().min(1).max(4000)).min(2).max(8).optional(),
+        options: z.array(z.string().max(4000)).min(1).max(8).optional(),
         correctIndex: z.coerce.number().int().nonnegative().optional(),
         explanation: z.string().max(4000).optional(),
         solutionText: z.string().max(18000).optional(),
@@ -165,7 +166,9 @@ Return strict JSON: {"items":[{"id":"...","accurate":true}]}`;
           existing.options.findIndex((o) => o.id === existing.answerId),
         );
         const targetIdx = item.correctIndex ?? currentAnsIdx;
-        const split = normaliseQuestionOptions(nextOptionsRaw, targetIdx);
+        const repaired = repairChoiceList(nextOptionsRaw, targetIdx);
+        if (!repaired) continue;
+        const split = normaliseQuestionOptions(repaired.options, repaired.correctIndex);
         const nextOptions = item.options
           ? split.options.map((text, idx) => ({
               id: String.fromCharCode(65 + idx),

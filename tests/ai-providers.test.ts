@@ -38,13 +38,11 @@ afterEach(() => {
   resetAgentStatusForTests();
 });
 
-describe('AI provider catalog, Gemini 1..9 cascade & priority ordering', () => {
-  it('uses the exact requested 9-model Gemini priority cascade by default', () => {
+describe('AI provider catalog, Gemini cascade & priority ordering', () => {
+  it('uses the requested Gemini priority cascade by default', () => {
     const gemini = getProviderSpec('gemini');
     expect(gemini.defaultModel).toBe('auto');
     expect(GEMINI_CASCADE_MODELS.map((m) => m.id)).toEqual([
-      'gemini-4-hydrogen',
-      'gemini-3.8-flash',
       'gemini-3.6-flash',
       'gemini-3.5-flash',
       'gemini-3-flash-preview',
@@ -53,6 +51,12 @@ describe('AI provider catalog, Gemini 1..9 cascade & priority ordering', () => {
       'gemma-4-26b-a4b-it',
       'gemini-3.1-flash-lite',
     ]);
+    expect(GEMINI_CASCADE_MODELS.map((m) => m.id)).not.toContain('gemini-4-hydrogen');
+    expect(GEMINI_CASCADE_MODELS.map((m) => m.id)).not.toContain('gemini-3.8-flash');
+    // OpenRouter is tier 1, Gemini is tier 2 after the priority migration.
+    expect(getProviderSpec('openrouter').priorityRank).toBeLessThan(
+      getProviderSpec('gemini').priorityRank,
+    );
     expect(getOrderedModelsForProvider(gemini, 'auto')).toEqual(
       GEMINI_CASCADE_MODELS.map((m) => m.id),
     );
@@ -78,8 +82,8 @@ describe('AI provider catalog, Gemini 1..9 cascade & priority ordering', () => {
     expect(searchProviders('copilot').map((p) => p.id)).toContain('github');
     expect(searchProviders('grok').map((p) => p.id)).toContain('xai');
     expect(searchProviders('zen').map((p) => p.id)).toContain('opencode');
-    expect(resolveEndpointUrl(getProviderSpec('gemini'), undefined, 'gemini-4-hydrogen')).toBe(
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent',
+    expect(resolveEndpointUrl(getProviderSpec('gemini'), undefined, 'gemini-3.6-flash')).toBe(
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent',
     );
   });
 
@@ -97,13 +101,13 @@ describe('AI provider catalog, Gemini 1..9 cascade & priority ordering', () => {
 });
 
 describe('Auto cascade, Gemma compatibility, Retire & Retry-Once fallback engine', () => {
-  it('auto-cascades through Gemini 1..9 models (skips 404 -> succeeds on next) and skips retired agents', async () => {
+  it('auto-cascades through Gemini models (skips 404 -> succeeds on next) and skips retired agents', async () => {
     const seenUrls: string[] = [];
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => {
         seenUrls.push(String(url));
-        if (String(url).includes('gemini-4-hydrogen')) {
+        if (String(url).includes('gemini-3.6-flash')) {
           return new Response(JSON.stringify({ error: { message: 'Model not available' } }), {
             status: 404,
             headers: { 'Content-Type': 'application/json' },
@@ -131,10 +135,10 @@ describe('Auto cascade, Gemma compatibility, Retire & Retry-Once fallback engine
       validate: (raw) => raw as { ok: boolean },
     });
 
-    expect(res.modelUsed).toBe('gemini-3.8-flash');
+    expect(res.modelUsed).toBe('gemini-3.5-flash');
     expect(seenUrls.some((u) => u.includes('openai.com'))).toBe(false);
-    expect(seenUrls[0]).toContain('gemini-4-hydrogen');
-    expect(seenUrls[1]).toContain('gemini-3.8-flash');
+    expect(seenUrls[0]).toContain('gemini-3.6-flash');
+    expect(seenUrls[1]).toContain('gemini-3.5-flash');
   });
 
   it('omits systemInstruction and responseMimeType for Gemma models on Google AI Studio', async () => {
@@ -193,7 +197,7 @@ describe('Auto cascade, Gemma compatibility, Retire & Retry-Once fallback engine
     );
 
     const agents: ConfiguredAgent[] = [
-      { id: 'g', providerId: 'gemini', label: 'Gemini', apiKey: 'g-key', model: 'gemini-3.8-flash', enabled: true, retired: false, priority: 10 },
+      { id: 'g', providerId: 'gemini', label: 'Gemini', apiKey: 'g-key', model: 'gemini-3.6-flash', enabled: true, retired: false, priority: 10 },
       { id: 'o', providerId: 'openai', label: 'ChatGPT', apiKey: 'o-key', model: 'gpt-4.1', enabled: true, retired: false, priority: 20 },
     ];
 
@@ -273,7 +277,7 @@ describe('Settings AI Dashboard & PdfImportSheet rendering', () => {
     expect(dashHtml).toContain('My Active Agents');
     expect(dashHtml).toContain('Built-in Cloud / App Agents');
     expect(dashHtml).toContain('Automatic Smart Cascade');
-    expect(dashHtml).toContain('gemini-4-hydrogen');
+    expect(dashHtml).toContain('gemini-3.6-flash');
 
     const sheetHtml = renderToStaticMarkup(
       createElement(PdfImportSheet, {
@@ -347,7 +351,7 @@ describe('Settings AI Dashboard & PdfImportSheet rendering', () => {
       'fetch',
       vi.fn(async (url: string) => {
         seenUrls.push(String(url));
-        if (String(url).includes('gemini-4-hydrogen')) {
+        if (String(url).includes('gemini-3.6-flash')) {
           return new Response(JSON.stringify({ error: { message: 'Rate limited' } }), {
             status: 429,
             headers: { 'Content-Type': 'application/json' },
@@ -372,8 +376,39 @@ describe('Settings AI Dashboard & PdfImportSheet rendering', () => {
       agentsOverride: agents,
       validate: (raw) => raw as { ok: boolean },
     });
-    expect(res.modelUsed).toBe('gemini-3.8-flash');
-    expect(seenUrls.filter((u) => u.includes('gemini-4-hydrogen'))).toHaveLength(1);
+    expect(res.modelUsed).toBe('gemini-3.5-flash');
+    expect(seenUrls.filter((u) => u.includes('gemini-3.6-flash'))).toHaveLength(1);
+  });
+
+  it('tries every enabled configured provider before failing', async () => {
+    const seenUrls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        seenUrls.push(String(url));
+        return new Response(JSON.stringify({ error: { message: 'Provider unavailable' } }), {
+          status: 500,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }),
+    );
+    const agents: ConfiguredAgent[] = [
+      { id: 'r', providerId: 'openrouter', label: 'OpenRouter', apiKey: 'or-key', model: 'openai/gpt-4o', enabled: true, retired: false, priority: 10 },
+      { id: 'g', providerId: 'gemini', label: 'Gemini', apiKey: 'g-key', model: 'gemini-3.6-flash', enabled: true, retired: false, priority: 20 },
+      { id: 'o', providerId: 'openai', label: 'ChatGPT', apiKey: 'o-key', model: 'gpt-4.1', enabled: true, retired: false, priority: 30 },
+    ];
+    await expect(
+      runWithAgentFallback({
+        taskLabel: 'All providers fail',
+        systemPrompt: 'sys',
+        userPrompt: 'usr',
+        agentsOverride: agents,
+        validate: (raw) => raw,
+      }),
+    ).rejects.toBeInstanceOf(AggregateAgentError);
+    expect(seenUrls[0]).toContain('openrouter.ai');
+    expect(seenUrls.some((url) => url.includes('generativelanguage'))).toBe(true);
+    expect(seenUrls.some((url) => url.includes('openai.com'))).toBe(true);
   });
 });
 
@@ -417,7 +452,7 @@ describe('Header AI indicator, AgentStatusBar, and honest MCQ answer rendering',
     const running = events.find((e) => e.phase === 'running')!;
     expect(running.model).toBe('choosing model');
     expect(running.model).not.toContain('→');
-    expect(running.chain).toEqual(['Gemini', 'InferX', 'OpenRouter']);
+    expect(running.chain).toEqual(['OpenRouter', 'Gemini', 'InferX']);
 
     const barHtml = renderToStaticMarkup(createElement(AgentStatusBar));
     // After succeeding, AgentStatusBar hides while AgentModelChip shows persisted agent + model.

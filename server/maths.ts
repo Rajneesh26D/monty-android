@@ -92,37 +92,7 @@ export async function mathsAI(
       ],
     };
   };
-  if (geminiKey && !skip.has('gemini')) {
-    const { pages, ...metadata } = input;
-    try {
-      accept(
-        await geminiJSON(mathsPrompt, metadata, geminiKey, fetcher, 65000, pages),
-        input,
-        'Gemini Flash',
-      );
-    } catch (error) {
-      diagnostics.push(diagnostic('Gemini Flash', error));
-      failedCloudProviders.push('gemini');
-    }
-  }
-  // A replacement glyph/watermark must never silently exclude the text provider.
-  // Send readable text to InferX even when image fallback is also available.
-  if (!complete() && key && !skip.has('inferx') && input.pages.some((p) => p.text.trim().length > 30)) {
-    const textInput = {
-      ...scopeFor(),
-      pages: input.pages.map(({ number, text }) => ({ number, text })),
-    };
-    try {
-      accept(
-        await inferxJSON(mathsPrompt, textInput, key, fetcher, geminiKey ? 35000 : 60000),
-        textInput,
-        'InferX DeepSeek',
-      );
-    } catch (e) {
-      diagnostics.push(diagnostic('InferX DeepSeek', e));
-      failedCloudProviders.push('inferx');
-    }
-  }
+  // Priority order requested by the app: OpenRouter first, then Gemini, then InferX.
   if (!complete() && openrouterKey && !skip.has('openrouter')) {
     try {
       const catalog = await freeModels(fetcher),
@@ -212,6 +182,37 @@ export async function mathsAI(
     }
     if (!complete() && !failedCloudProviders.includes('openrouter')) {
       failedCloudProviders.push('openrouter');
+    }
+  }
+  if (!complete() && geminiKey && !skip.has('gemini')) {
+    const { pages, ...metadata } = input;
+    try {
+      accept(
+        await geminiJSON(mathsPrompt, metadata, geminiKey, fetcher, 65000, pages),
+        input,
+        'Gemini Flash',
+      );
+    } catch (error) {
+      diagnostics.push(diagnostic('Gemini Flash', error));
+      failedCloudProviders.push('gemini');
+    }
+  }
+  // A replacement glyph/watermark must never silently exclude the text provider.
+  // Send readable text to InferX even when image fallback is also available.
+  if (!complete() && key && !skip.has('inferx') && input.pages.some((p) => p.text.trim().length > 30)) {
+    const textInput = {
+      ...scopeFor(),
+      pages: input.pages.map(({ number, text }) => ({ number, text })),
+    };
+    try {
+      accept(
+        await inferxJSON(mathsPrompt, textInput, key, fetcher, geminiKey ? 35000 : 60000),
+        textInput,
+        'InferX DeepSeek',
+      );
+    } catch (e) {
+      diagnostics.push(diagnostic('InferX DeepSeek', e));
+      failedCloudProviders.push('inferx');
     }
   }
   const unresolved = input.targets.length ? remaining() : unknownUnresolved;

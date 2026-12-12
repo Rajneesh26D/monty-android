@@ -191,6 +191,66 @@ Answer key
     expect(quiz.questions[1].solutionImage).toBeUndefined();
   });
 
+  it('parses QUIZ_DATA exports that use prompt and object options', () => {
+    const html = `<!doctype html><html><body><script>
+      const filler = [{"x":1},{"x":2}];
+      const QUIZ_DATA = [
+        {"id":1,"type":"Error Spotting","prompt":"I walked around the lake, (a)/ watching birds, (b)/ and then I get on a bus (c)/ No error (d)","options":{"a":"I walked around the lake,","b":"watching birds,","c":"and then I get on a bus","d":"No error"},"answer":"c","correction":"Use 'got' instead of 'get'.","explanation":"Keep past tense parallel.","noteId":"parallelism"},
+        {"id":2,"type":"Tense","prompt":"She ____ here since 2019.","options":{"a":"works","b":"worked","c":"has worked","d":"working"},"answer":"c","explanation":"Present perfect with since."}
+      ];
+    </script></body></html>`;
+    const quiz = parseQuizContent('tense_practice_quiz.html', html);
+    expect(quiz.questions).toHaveLength(2);
+    expect(quiz.questions[0].stem).toContain('I walked around the lake');
+    expect(quiz.questions[0].options).toEqual([
+      'I walked around the lake,',
+      'watching birds,',
+      'and then I get on a bus',
+      'No error',
+    ]);
+    expect(quiz.questions[0].correctIndex).toBe(2);
+    expect(quiz.questions[0].topic).toBe('Error Spotting');
+    expect(quiz.questions[0].explanation).toContain('Keep past tense parallel.');
+    expect(quiz.questions[1].correctIndex).toBe(2);
+  });
+
+  it('detects question arrays under any variable name and ignores unrelated arrays', () => {
+    const html = `<html><body><script>
+      const colors = ['red', 'blue'];
+      let bank = [
+        { question: 'Capital of India?', options: ['Mumbai', 'Delhi'], answer: 'b' }
+      ];
+      var other = [1, 2, 3];
+    </script></body></html>`;
+    const quiz = parseQuizContent('generic.html', html);
+    expect(quiz.questions).toHaveLength(1);
+    expect(quiz.questions[0].correctIndex).toBe(1);
+  });
+
+  it('keeps brackets inside single-quoted option text when finding the array end', () => {
+    const html = `<html><body><script>
+      const QUIZ_DATA = [
+        { prompt: 'Choose the correct set', options: ['[a, b]', '(c, d)', '{e, f}'], answer: 'a' },
+      ];
+    </script></body></html>`;
+    const quiz = parseQuizContent('brackets.html', html);
+    expect(quiz.questions).toHaveLength(1);
+    expect(quiz.questions[0].options).toEqual(['[a, b]', '(c, d)', '{e, f}']);
+    expect(quiz.questions[0].correctIndex).toBe(0);
+  });
+
+  it('parses tolerant JavaScript array literals without executing them', () => {
+    const html = `<html><body><script>
+      const QUIZ_DATA = [
+        { id: 1, prompt: 'Pick the verb', options: { a: 'Blue', b: 'Runs' }, answer: 'b', },
+      ];
+    </script></body></html>`;
+    const quiz = parseQuizContent('loose.html', html);
+    expect(quiz.questions).toHaveLength(1);
+    expect(quiz.questions[0].options).toEqual(['Blue', 'Runs']);
+    expect(quiz.questions[0].correctIndex).toBe(1);
+  });
+
   it('parses the real Parmar SSC reference HTML fixture (139 questions) when available on disk', () => {
     const fixturePath = 'd:\\Profit & Loss MCQ Practice (Q1–Q139) — Parmar SSC.html';
     if (!fs.existsSync(fixturePath)) return;

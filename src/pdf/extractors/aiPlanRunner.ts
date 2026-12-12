@@ -10,6 +10,7 @@ import {
 import { loadAiVault } from '../../services/aiKeys';
 import type { PageData } from '../parser';
 import { normaliseQuestionOptions } from '../optionSplit';
+import { repairChoiceList } from '../../../shared/choice-repair';
 import { readingText } from '../readingText';
 import type { openPdf } from '../reader';
 import { readJob, saveJob } from '../../storage/repository';
@@ -259,7 +260,9 @@ Return strict JSON: {"study":[{"title":"...","text":"...","hindi":"","page":1,"b
 
     for (const q of result.questions) {
       const hasVerifiedAnswer = q.correctIndex != null;
-      const split = normaliseQuestionOptions(q.options, q.correctIndex ?? 0);
+      const repaired = repairChoiceList(q.options, q.correctIndex ?? 0);
+      if (!repaired) continue;
+      const split = normaliseQuestionOptions(repaired.options, repaired.correctIndex);
       const answerIdx = Math.min(Math.max(0, split.correctIndex), split.options.length - 1);
       questions.push({
         id: `${bankId}-q${questions.length + 1}`,

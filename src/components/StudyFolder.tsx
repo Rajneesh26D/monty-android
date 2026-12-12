@@ -49,6 +49,7 @@ import {
 } from '../services/workspace';
 import { downloadSavedFile, readAttachment, removeAttachment } from '../storage/repository';
 import { pdfName } from '../services/openPdf';
+import { userFacingError } from '../services/errors';
 import { startExam, time, createExamSet, scoredExamSummary } from '../core/exams';
 import { NotesPanel } from './NotesPanel';
 import { usePdfViewer } from './FileViewer';
@@ -291,7 +292,7 @@ export function StudyFolder({
           opts,
         );
     } catch (e) {
-      notify(e instanceof Error ? e.message : 'Import interrupted.');
+      notify(userFacingError(e));
     } finally {
       controller.current = null;
       setProgress(null);
@@ -317,7 +318,7 @@ export function StudyFolder({
         }`,
       );
     } catch (e) {
-      notify(e instanceof Error ? e.message : 'AI verification failed.');
+      notify(userFacingError(e));
     } finally {
       controller.current = null;
       setProgress(null);

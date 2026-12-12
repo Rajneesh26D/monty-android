@@ -125,7 +125,16 @@ function firstNonEmptyString(...values: unknown[]): string {
 }
 
 function rawQuestionToParsed(raw: RawQuestion, number: number): ParsedQuizQuestion | null {
-  const stem = String(raw.stem ?? raw.question ?? raw.text ?? raw.title ?? '').trim();
+  const stem = String(
+    raw.stem ??
+      raw.question ??
+      raw.prompt ??
+      raw.questionText ??
+      raw.question_text ??
+      raw.text ??
+      raw.title ??
+      '',
+  ).trim();
   const extracted = extractOptionsWithKeys(raw);
   let options = extracted.options;
   let answer = resolveAnswer(raw, options, extracted.keys);
@@ -161,6 +170,7 @@ function rawQuestionToParsed(raw: RawQuestion, number: number): ParsedQuizQuesti
       raw.theory,
       raw.solution,
       raw.analysis,
+      raw.correction,
       raw.pyqAnswer,
     ),
     page: Math.max(1, Number(raw.page ?? raw.id ?? number) || number),
@@ -197,21 +207,163 @@ function balancedArray(text: string, from: number): string | null {
   const start = text.indexOf('[', from);
   if (start < 0) return null;
   let depth = 0,
-    inString = false,
+    quote: string | null = null,
     escaped = false;
   for (let i = start; i < text.length; i++) {
     const ch = text[i];
-    if (inString) {
+    if (quote) {
       if (escaped) escaped = false;
       else if (ch === '\\') escaped = true;
-      else if (ch === '"') inString = false;
+      else if (ch === quote) quote = null;
       continue;
     }
-    if (ch === '"') inString = true;
+    if (ch === '/' && text[i + 1] === '/') {
+      const end = text.indexOf('\n', i + 2);
+      i = end < 0 ? text.length : end;
+      continue;
+    }
+    if (ch === '/' && text[i + 1] === '*') {
+      const end = text.indexOf('*/', i + 2);
+      i = end < 0 ? text.length : end + 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') quote = ch;
     else if (ch === '[') depth++;
     else if (ch === ']' && --depth === 0) return text.slice(start, i + 1);
   }
   return null;
+}
+
+/**
+ * Converts a loosely-written JavaScript array literal (single-quoted strings,
+ * unquoted object keys, trailing commas) into strict JSON without executing it.
+ */
+function looseJsToJson(raw: string): string {
+  const skipWhitespace = (start: number) => {
+    let index = start;
+    while (index < raw.length && /\s/.test(raw[index])) index++;
+    return index;
+  };
+  let out = '';
+  let i = 0;
+  while (i < raw.length) {
+    const ch = raw[i];
+    if (ch === '/' && raw[i + 1] === '/') {
+      const end = raw.indexOf('\n', i + 2);
+      i = end < 0 ? raw.length : end;
+      out += ' ';
+      continue;
+    }
+    if (ch === '/' && raw[i + 1] === '*') {
+      const end = raw.indexOf('*/', i + 2);
+      i = end < 0 ? raw.length : end + 2;
+      out += ' ';
+      continue;
+    }
+    if (ch === '"') {
+      let j = i + 1;
+      while (j < raw.length) {
+        if (raw[j] === '\\') j += 2;
+        else if (raw[j] === '"') {
+          j++;
+          break;
+        } else j++;
+      }
+      out += raw.slice(i, j);
+      i = j;
+      continue;
+    }
+    if (ch === "'") {
+      let j = i + 1;
+      let value = '';
+      while (j < raw.length) {
+        if (raw[j] === '\\') {
+          const next = raw[j + 1];
+          value +=
+            next === 'n'
+              ? '\n'
+              : next === 't'
+                ? '\t'
+                : next === 'r'
+                  ? '\r'
+                  : next === "'"
+                    ? "'"
+                    : next === '"'
+                      ? '"'
+                      : (next ?? '');
+          j += 2;
+          continue;
+        }
+        if (raw[j] === "'") {
+          j++;
+          break;
+        }
+        value += raw[j++];
+      }
+      out += JSON.stringify(value);
+      i = j;
+      continue;
+    }
+    if (ch === '{' || ch === ',') {
+      out += ch;
+      const keyStart = skipWhitespace(i + 1);
+      const key = /^[A-Za-z_$][\w$]*/.exec(raw.slice(keyStart));
+      if (key) {
+        const colon = skipWhitespace(keyStart + key[0].length);
+        if (raw[colon] === ':') {
+          out += raw.slice(i + 1, keyStart) + JSON.stringify(key[0]);
+          i = keyStart + key[0].length;
+          continue;
+        }
+      }
+      i++;
+      continue;
+    }
+    if (ch === '}' || ch === ']') {
+      out = out.replace(/,\s*$/, '');
+      out += ch;
+      i++;
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+function parseArrayLiteral(raw: string): unknown[] | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    try {
+      parsed = JSON.parse(looseJsToJson(raw));
+    } catch {
+      return null;
+    }
+  }
+  return Array.isArray(parsed) ? parsed : null;
+}
+
+/** Counts array items that look like quiz questions (a stem plus choices). */
+function questionLikeScore(value: unknown): number {
+  if (!Array.isArray(value)) return 0;
+  let score = 0;
+  for (const item of value) {
+    if (!item || typeof item !== 'object') continue;
+    const raw = item as RawQuestion;
+    const stem =
+      raw.stem ??
+      raw.question ??
+      raw.prompt ??
+      raw.questionText ??
+      raw.question_text ??
+      raw.text ??
+      raw.title;
+    const options = raw.options ?? raw.choices ?? raw.answers;
+    if (typeof stem === 'string' && stem.trim() && options) score++;
+  }
+  return score;
 }
 
 function decodeEntities(text: string): string {
@@ -371,18 +523,35 @@ function parseJsonQuestions(value: unknown): { raw: RawQuestion[]; name?: string
 }
 
 function parseHtml(text: string): RawQuestion[] {
-  const assignment = /(?:const|let|var|window\.)\s*QUESTIONS\s*=\s*/i.exec(text);
-  if (assignment) {
-    const array = balancedArray(text, assignment.index + assignment[0].length);
-    if (array) {
-      try {
-        const parsed = parseJsonQuestions(JSON.parse(array));
-        if (parsed?.raw.length) return parsed.raw;
-      } catch {
-        /* Fall through to embedded JSON / DOM cards / visible HTML text. */
-      }
-    }
+  // Quiz generators name their data array differently (`QUESTIONS`, `QUIZ_DATA`,
+  // `bank`, `items`…). Scan every top-level JS array assignment and use the one that
+  // actually contains question-shaped objects instead of hard-coding a single name.
+  const candidates: { raw: RawQuestion[]; name: string; score: number }[] = [];
+  const assignmentRe = /(?:^|[^\w$])(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=|window\.([A-Za-z_$][\w$]*)\s*=/g;
+  let assignment: RegExpExecArray | null;
+  while ((assignment = assignmentRe.exec(text)) !== null) {
+    const name = assignment[1] ?? assignment[2] ?? '';
+    const after = assignmentRe.lastIndex;
+    const arrayStart = text.indexOf('[', after);
+    if (arrayStart < 0) continue;
+    const between = text.slice(after, arrayStart).trim();
+    // Allow direct arrays and `Object.freeze([...])` wrappers.
+    if (between && !/^Object\.freeze\s*\(\s*$/.test(between)) continue;
+    const arrayText = balancedArray(text, after);
+    if (!arrayText) continue;
+    const parsed = parseArrayLiteral(arrayText);
+    if (!parsed) continue;
+    const raw = parseJsonQuestions(parsed)?.raw ?? [];
+    const score = questionLikeScore(raw);
+    if (score > 0) candidates.push({ raw, name, score });
   }
+  candidates.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    const rank = (name: string) => (/quiz|question|mcq|test|bank|data/i.test(name) ? 1 : 0);
+    return rank(b.name) - rank(a.name);
+  });
+  if (candidates.length) return candidates[0].raw;
+
   for (const match of text.matchAll(
     /<script[^>]*type=["']application\/(?:ld\+)?json["'][^>]*>([\s\S]*?)<\/script>/gi,
   )) {
@@ -528,12 +697,9 @@ export function parseQuizContent(fileName: string, text: string): ParsedQuiz {
     }
   }
   if (!questions.length) {
-    const res = fromRaw(parseTextQuestions(text));
-    questions = res.questions;
-    truncated = res.truncated;
-  }
-  if (!questions.length && looksHtml) {
-    const res = fromRaw(parseTextQuestions(htmlToText(text)));
+    // Never scan the raw HTML source as plain text: embedded base64 image payloads
+    // are huge and can contain digit/option-like runs. Use the visible text only.
+    const res = fromRaw(parseTextQuestions(looksHtml ? htmlToText(text) : text));
     questions = res.questions;
     truncated = res.truncated;
   }

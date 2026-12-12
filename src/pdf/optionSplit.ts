@@ -248,3 +248,94 @@ export function normaliseBankOptions(bank: Bank): Bank {
     questions: nextQuestions,
   };
 }
+
+/**
+ * trims option text, removes blank/duplicate choices, remaps the answer key and skips
+ * questions that cannot have at least two real choices. AI models occasionally return
+ * an empty option; without this cleanup the strict bank schema rejected the entire
+ * import at save time and the UI showed a raw validation dump.
+ */
+function sanitizeMcqForSave(q: MCQ, index: number): MCQ | null {
+  const stem = q.stem.trim();
+  if (!stem) return null;
+  const seen = new Set<string>();
+  const kept: { option: MCQ['options'][number]; text: string; originalIndex: number }[] = [];
+  q.options.forEach((option, originalIndex) => {
+    const text = option.text.trim();
+    if (!text) return;
+    const key = text.replace(/\s+/g, ' ').toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    kept.push({ option, text, originalIndex });
+  });
+  if (kept.length < 2) return null;
+
+  const originalAnswer = q.options.findIndex((option) => option.id === q.answerId);
+  const answerText = originalAnswer >= 0 ? q.options[originalAnswer].text.trim() : '';
+  let mappedAnswer = kept.findIndex((item) => item.originalIndex === originalAnswer);
+  // A duplicate answer choice may have been removed; keep the surviving copy with
+  // the same text rather than silently switching the key to the first choice.
+  if (mappedAnswer < 0 && answerText) {
+    const key = answerText.replace(/\s+/g, ' ').toLowerCase();
+    mappedAnswer = kept.findIndex(
+      (item) => item.text.replace(/\s+/g, ' ').toLowerCase() === key,
+    );
+  }
+  // If the marked answer itself was blank or unknown, the question cannot be scored.
+  if (mappedAnswer < 0) return null;
+  const answerIndex = mappedAnswer;
+  const { idAt, labelAt } = optionScheme(kept.map((item) => item.option));
+  const options = kept.map((item, i) => ({
+    id: idAt(i),
+    label: labelAt(i),
+    text: item.text,
+  }));
+  const page = Number.isFinite(q.page) && q.page > 0 ? Math.trunc(q.page) : 1;
+  const number =
+    Number.isFinite(q.number) && q.number > 0 ? Math.trunc(q.number) : index + 1;
+  const next: MCQ = {
+    ...q,
+    stem,
+    options,
+    answerId: options[answerIndex].id,
+    number,
+    page,
+    answerVerified: q.answerVerified,
+  };
+  if (q.sourceSolution) {
+    const text = q.sourceSolution.text.trim();
+    if (text)
+      next.sourceSolution = {
+        ...q.sourceSolution,
+        text,
+        pages: q.sourceSolution.pages.length ? q.sourceSolution.pages : [page],
+      };
+    else delete next.sourceSolution;
+  }
+  return next;
+}
+
+export interface BankSanitizeResult {
+  bank: Bank;
+  dropped: number;
+}
+
+/** Final safety net used by `saveBank` so malformed AI choices never reach Zod. */
+export function sanitizeBankForSave(bank: Bank): BankSanitizeResult {
+  const questions: MCQ[] = [];
+  let dropped = 0;
+  bank.questions.forEach((question, index) => {
+    const next = sanitizeMcqForSave(question, index);
+    if (!next) {
+      dropped++;
+      return;
+    }
+    questions.push(next);
+  });
+  // Always use the cleaned question list: options may have been trimmed or
+  // de-duplicated even when no question was dropped.
+  return {
+    bank: { ...bank, questions },
+    dropped,
+  };
+}

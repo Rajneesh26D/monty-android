@@ -60,18 +60,18 @@ export function PdfImportSheet({
   onConfirm: (options: ExtractionOptions) => void;
 }) {
   const [engine, setEngine] = useState<ExtractionEngine>('without-ai');
-  const [aiVariant, setAiVariant] = useState<AiExtractVariant>('image');
+  const [aiVariant, setAiVariant] = useState<AiExtractVariant>(
+    defaultCaptureImages ? 'image' : 'text',
+  );
   const [customPrompt, setCustomPrompt] = useState('');
   const [extractorOverride, setExtractorOverride] = useState<ExtractorId>('auto');
-  const [captureVisualCrops, setCaptureVisualCrops] = useState(defaultCaptureImages);
 
   useEffect(() => {
     if (open) {
       setEngine('without-ai');
-      setAiVariant('image');
+      setAiVariant(defaultCaptureImages ? 'image' : 'text');
       setCustomPrompt('');
       setExtractorOverride('auto');
-      setCaptureVisualCrops(defaultCaptureImages);
     }
   }, [open, defaultCaptureImages]);
 
@@ -134,7 +134,7 @@ export function PdfImportSheet({
 
       {engine === 'with-ai' && (
         <div className="custom-prompt-panel">
-          <div className="segmented import-mode-switch" aria-label="AI extract type">
+          <div className="segmented import-mode-switch" aria-label="Image extraction mode">
             <button
               type="button"
               className={aiVariant === 'image' ? 'selected' : ''}
@@ -199,22 +199,6 @@ export function PdfImportSheet({
         </div>
       )}
 
-      <div className="review-toggle settings-toggle">
-        <label>
-          <span>
-            Extract Question &amp; Answer images too
-            <small>Attaches cropped question and solution images from the PDF</small>
-          </span>
-          <input
-            type="checkbox"
-            role="switch"
-            aria-label="Extract Question and Answer images too"
-            checked={captureVisualCrops}
-            onChange={(e) => setCaptureVisualCrops(e.target.checked)}
-          />
-        </label>
-      </div>
-
       <div className="actions">
         <button type="button" className="secondary" onClick={onClose}>
           Cancel
@@ -226,10 +210,10 @@ export function PdfImportSheet({
             onConfirm({
               mode: useCustom ? 'custom' : 'default',
               engine,
-              aiVariant: engine === 'with-ai' ? aiVariant : undefined,
+              aiVariant,
               customPrompt: engine === 'with-ai' && customPrompt.trim() ? customPrompt.trim() : undefined,
               extractorOverride: engine === 'with-ai' ? extractorOverride : 'auto',
-              captureVisualCrops,
+              captureVisualCrops: aiVariant === 'image',
               forceReprocess: isReextract,
             })
           }

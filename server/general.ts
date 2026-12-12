@@ -35,6 +35,90 @@ export async function generalAI(
       ? { ...tagged, failedCloudProviders: [...failedCloudProviders] }
       : tagged;
   };
+  // Priority order requested by the app: OpenRouter first, then Gemini, then InferX.
+  // A failure in one provider always falls through to the next instead of aborting.
+  if (key && !skip.has('openrouter')) {
+    let rate = false;
+    try {
+      const catalog = await freeModels(fetcher),
+        vision = input.pages.some((p) => p.image);
+      const ranked = [
+        ...PRIORITY.map((id) => catalog.find((m) => m.id === id)),
+        ...catalog.filter((m) => !PRIORITY.includes(m.id)),
+      ]
+        .filter((m) => m && (!vision || m.architecture?.input_modalities?.includes('image')))
+        .slice(0, 10);
+      for (const m of ranked) {
+        if (!m || Date.now() > deadline) break;
+        try {
+          const content: any[] = [
+            {
+              type: 'text',
+              text: JSON.stringify({
+                area: input.area,
+                pages: input.pages.map(({ number, text }) => ({ number, text })),
+              }),
+            },
+            ...input.pages
+              .filter((p) => p.image)
+              .flatMap((p) => [
+                { type: 'text', text: `Image for page ${p.number}:` },
+                { type: 'image_url', image_url: { url: p.image } },
+              ]),
+          ];
+          const r = await fetcher('https://openrouter.ai/api/v1/chat/completions', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
+            signal: AbortSignal.timeout(Math.max(1, Math.min(30000, deadline - Date.now()))),
+            body: JSON.stringify({
+              model: m.id,
+              messages: [
+                { role: 'system', content: generalPrompt },
+                { role: 'user', content },
+              ],
+              max_tokens: 8000,
+              ...(m.supported_parameters?.includes('reasoning')
+                ? { reasoning: { enabled: false } }
+                : {}),
+              ...(m.supported_parameters?.includes('response_format')
+                ? { response_format: { type: 'json_object' } }
+                : {}),
+            }),
+          });
+          const json = (await r.json()) as any;
+          if (r.status === 401)
+            throw new APIError(
+              401,
+              'The AI connection needs its server key updated. Your PDF is saved.',
+            );
+          if (r.status === 429 && /daily|per.day|free-models-per-day/i.test(JSON.stringify(json)))
+            throw new APIError(
+              429,
+              'OpenRouter’s free daily quota is exhausted. Your PDF and completed pages are saved; retry after the reset.',
+              86400,
+            );
+          if (!r.ok) {
+            rate ||= r.status === 429;
+            continue;
+          }
+          const result = validateGeneral(
+            parseModelJSON(json.choices?.[0]?.message?.content ?? ''),
+            input,
+          );
+          return await save(result, 'OpenRouter', m.id);
+        } catch (e) {
+          logProviderFailure('OpenRouter ' + m.id, e);
+          if (e instanceof APIError) {
+            rate ||= e.status === 429;
+            if (e.status === 401) break;
+          }
+        }
+      }
+    } catch (error) {
+      logProviderFailure('OpenRouter catalog', error);
+    }
+    failedCloudProviders.push('openrouter');
+  }
   if (geminiKey && !skip.has('gemini')) {
     try {
       const result = validateGeneral(
@@ -55,105 +139,13 @@ export async function generalAI(
       );
       return await save(result, 'InferX', 'deepseek-v4.1-flash-1017-basic');
     } catch (e) {
+      logProviderFailure('InferX DeepSeek', e);
       failedCloudProviders.push('inferx');
-      if (!key || skip.has('openrouter')) {
-        if (e instanceof APIError) e.failedCloudProviders = [...failedCloudProviders];
-        throw e;
-      }
     }
   }
-  if (!key || skip.has('openrouter')) {
-    const err = new APIError(
-      503,
-      'Study extraction could not finish. Your PDF and completed pages are saved.',
-    );
-    err.failedCloudProviders = [...failedCloudProviders];
-    throw err;
-  }
-  const catalog = await freeModels(fetcher),
-    vision = input.pages.some((p) => p.image);
-  const ranked = [
-    ...PRIORITY.map((id) => catalog.find((m) => m.id === id)),
-    ...catalog.filter((m) => !PRIORITY.includes(m.id)),
-  ]
-    .filter((m) => m && (!vision || m.architecture?.input_modalities?.includes('image')))
-    .slice(0, 10);
-  if (!ranked.length)
-    throw new APIError(503, 'No compatible free model is available. Import progress is saved.');
-  let rate = false;
-  for (const m of ranked) {
-    if (!m || Date.now() > deadline) break;
-    try {
-      const content: any[] = [
-        {
-          type: 'text',
-          text: JSON.stringify({
-            area: input.area,
-            pages: input.pages.map(({ number, text }) => ({ number, text })),
-          }),
-        },
-        ...input.pages
-          .filter((p) => p.image)
-          .flatMap((p) => [
-            { type: 'text', text: `Image for page ${p.number}:` },
-            { type: 'image_url', image_url: { url: p.image } },
-          ]),
-      ];
-      const r = await fetcher('https://openrouter.ai/api/v1/chat/completions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
-        signal: AbortSignal.timeout(Math.max(1, Math.min(30000, deadline - Date.now()))),
-        body: JSON.stringify({
-          model: m.id,
-          messages: [
-            { role: 'system', content: generalPrompt },
-            { role: 'user', content },
-          ],
-          max_tokens: 8000,
-          ...(m.supported_parameters?.includes('reasoning')
-            ? { reasoning: { enabled: false } }
-            : {}),
-          ...(m.supported_parameters?.includes('response_format')
-            ? { response_format: { type: 'json_object' } }
-            : {}),
-        }),
-      });
-      const json = (await r.json()) as any;
-      if (r.status === 401)
-        throw new APIError(
-          401,
-          'The AI connection needs its server key updated. Your PDF is saved.',
-        );
-      if (r.status === 429 && /daily|per.day|free-models-per-day/i.test(JSON.stringify(json)))
-        throw new APIError(
-          429,
-          'OpenRouter’s free daily quota is exhausted. Your PDF and completed pages are saved; retry after the reset.',
-          86400,
-        );
-      if (!r.ok) {
-        rate ||= r.status === 429;
-        continue;
-      }
-      const result = validateGeneral(
-        parseModelJSON(json.choices?.[0]?.message?.content ?? ''),
-        input,
-      );
-      return await save(result, 'OpenRouter', m.id);
-    } catch (e) {
-      if (e instanceof APIError) {
-        if (e.status === 401 || e.status === 429) failedCloudProviders.push('openrouter');
-        e.failedCloudProviders = [...new Set([...failedCloudProviders])];
-        throw e;
-      }
-    }
-  }
-  failedCloudProviders.push('openrouter');
   const err = new APIError(
-    rate ? 429 : 503,
-    rate
-      ? 'Study-card extraction did not finish. OpenRouter reported rate limits; your PDF and completed pages are saved.'
-      : 'Free models could not return valid source-based content. Your PDF and completed pages are saved; retry missing pages.',
-    rate ? 60 : undefined,
+    503,
+    'Study extraction could not finish. Your PDF and completed pages are saved.',
   );
   err.failedCloudProviders = [...new Set(failedCloudProviders)];
   throw err;

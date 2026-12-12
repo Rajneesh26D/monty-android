@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   normaliseQuestionOptions,
+  sanitizeBankForSave,
   splitInlineOptions,
   splitOneMergedOption,
 } from '../src/pdf/optionSplit';
+import { repairChoiceList } from '../shared/choice-repair';
+import type { Bank } from '../shared/monty';
 
 describe('inline option repair', () => {
   it('splits the merged numeric options from the reported screenshot', () => {
@@ -73,5 +76,146 @@ describe('inline option repair', () => {
     expect(result.options).toHaveLength(4);
     expect(result.correctIndex).toBeGreaterThanOrEqual(0);
     expect(result.correctIndex).toBeLessThan(4);
+  });
+});
+
+describe('choice repair and bank save sanitation', () => {
+  it('trims choices, drops blanks and duplicates, and remaps the answer', () => {
+    const repaired = repairChoiceList([' One ', '', 'Two', ' two ', 'Three'], 2);
+    expect(repaired).not.toBeNull();
+    expect(repaired!.options).toEqual(['One', 'Two', 'Three']);
+    expect(repaired!.correctIndex).toBe(1);
+    expect(repairChoiceList(['', '  '], 0)).toBeNull();
+  });
+
+  it('keeps valid questions, repairs empty choices and drops unfixable ones before save', () => {
+    const bank = {
+      version: 1,
+      id: 'bank-test',
+      kind: 'general',
+      study: [],
+      warnings: [],
+      questions: [
+        {
+          id: 'q1',
+          number: 1,
+          stem: 'Pick the correct form',
+          meaningHi: '',
+          passage: '',
+          options: [
+            { id: 'A', label: 'A', text: 'One' },
+            { id: 'B', label: 'B', text: '   ' },
+            { id: 'C', label: 'C', text: 'Three' },
+          ],
+          answerId: 'C',
+          page: 1,
+          pages: [1],
+          origin: 'ai',
+          answerOrigin: 'ai',
+          answerVerified: true,
+          evidence: '',
+          explanation: '',
+        },
+        {
+          id: 'q2',
+          number: 2,
+          stem: 'Only one usable choice',
+          meaningHi: '',
+          passage: '',
+          options: [
+            { id: 'A', label: 'A', text: 'Only' },
+            { id: 'B', label: 'B', text: '' },
+          ],
+          answerId: 'A',
+          page: 1,
+          pages: [1],
+          origin: 'ai',
+          answerOrigin: 'ai',
+          answerVerified: true,
+          evidence: '',
+          explanation: '',
+        },
+      ],
+    } as unknown as Bank;
+    const result = sanitizeBankForSave(bank);
+    expect(result.dropped).toBe(1);
+    expect(result.bank.questions).toHaveLength(1);
+    expect(result.bank.questions[0].options.map((option) => option.text)).toEqual([
+      'One',
+      'Three',
+    ]);
+    expect(result.bank.questions[0].answerId).toBe('B');
+  });
+});
+
+describe('save sanitation answer safety', () => {
+  const question = (options: { id: string; text: string }[], answerId: string) =>
+    ({
+      id: 'q',
+      number: 1,
+      stem: 'Pick one',
+      meaningHi: '',
+      passage: '',
+      options: options.map((option, index) => ({
+        id: option.id,
+        label: String.fromCharCode(65 + index),
+        text: option.text,
+      })),
+      answerId,
+      page: 1,
+      pages: [1],
+      origin: 'ai',
+      answerOrigin: 'ai',
+      answerVerified: true,
+      evidence: '',
+      explanation: '',
+    }) as unknown as Bank['questions'][number];
+
+  const bankOf = (questionValue: Bank['questions'][number]) =>
+    ({
+      version: 1,
+      id: 'bank-answer-safety',
+      kind: 'general',
+      study: [],
+      warnings: [],
+      questions: [questionValue],
+    }) as unknown as Bank;
+
+  it('drops a question when the marked answer was a blank option', () => {
+    const result = sanitizeBankForSave(
+      bankOf(
+        question(
+          [
+            { id: 'A', text: 'Valid' },
+            { id: 'B', text: '' },
+            { id: 'C', text: 'Also valid' },
+          ],
+          'B',
+        ),
+      ),
+    );
+    expect(result.bank.questions).toHaveLength(0);
+    expect(result.dropped).toBe(1);
+  });
+
+  it('keeps the surviving duplicate that is the correct answer', () => {
+    const result = sanitizeBankForSave(
+      bankOf(
+        question(
+          [
+            { id: 'A', text: 'Same' },
+            { id: 'B', text: 'Other' },
+            { id: 'C', text: 'Same' },
+          ],
+          'C',
+        ),
+      ),
+    );
+    expect(result.dropped).toBe(0);
+    expect(result.bank.questions[0].options.map((option) => option.text)).toEqual([
+      'Same',
+      'Other',
+    ]);
+    expect(result.bank.questions[0].answerId).toBe('A');
   });
 });

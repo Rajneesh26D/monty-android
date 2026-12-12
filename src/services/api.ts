@@ -20,7 +20,7 @@ import {
 } from '../../shared/ai-validators';
 // Avoid newer AbortSignal static methods: Android 7-era WebViews only have
 // AbortController and abort events. Always release the timer and listener.
-const CLOUD_AGENT_CHAIN = ['Gemini', 'InferX', 'OpenRouter'];
+const CLOUD_AGENT_CHAIN = ['OpenRouter', 'Gemini', 'InferX'];
 const ALL_CLOUD_PROVIDERS: readonly CloudProviderId[] = ['gemini', 'inferx', 'openrouter'];
 
 export interface UnresolvedAiReport {

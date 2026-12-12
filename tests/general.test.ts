@@ -24,15 +24,35 @@ const output = {
     },
   ],
 };
-it('accepts source-grounded generated quizzes and rejects invented evidence, invalid keys and foreign pages', () => {
+it('accepts source-grounded quizzes and drops invented evidence, invalid keys, foreign pages and unusable choices', () => {
   expect(validateGeneral(output, input).questions[0].generated).toBe(true);
   for (const patch of [
     { evidence: 'A rule that is not in this PDF.' },
     { correctIndex: 9 },
     { page: 2 },
     { options: ['Same', 'Same'] },
+    { options: [''] },
+    { options: ['valid', ''], correctIndex: 1 },
   ])
-    expect(() =>
-      validateGeneral({ ...output, questions: [{ ...output.questions[0], ...patch }] }, input),
-    ).toThrow();
+    expect(
+      validateGeneral({ ...output, questions: [{ ...output.questions[0], ...patch }] }, input)
+        .questions,
+    ).toHaveLength(0);
+});
+
+it('repairs a blank AI choice instead of rejecting the whole question', () => {
+  const [question] = validateGeneral(
+    {
+      ...output,
+      questions: [
+        {
+          ...output.questions[0],
+          options: ['have/has + past participle', '', 'was + verb-ing'],
+        },
+      ],
+    },
+    input,
+  ).questions;
+  expect(question.options).toEqual(['have/has + past participle', 'was + verb-ing']);
+  expect(question.correctIndex).toBe(0);
 });

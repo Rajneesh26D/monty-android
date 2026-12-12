@@ -23,7 +23,13 @@ import {
 } from '../pdf/content';
 import { repairWorkedChoices, workedQuestions } from '../pdf/workedQuestions';
 import { QuestionParser } from '../pdf/questions';
-import { normaliseBankOptions, normaliseQuestionOptions } from '../pdf/optionSplit';
+import {
+  normaliseBankOptions,
+  normaliseQuestionOptions,
+  sanitizeBankForSave,
+} from '../pdf/optionSplit';
+import { userFacingError } from './errors';
+import { repairChoiceList } from '../../shared/choice-repair';
 import { repairMathBank } from '../core/repairMathBank';
 import { extractGeneral } from './api';
 import {
@@ -125,9 +131,24 @@ async function loadBank(id: string) {
   return bank;
 }
 export async function saveBank(bank: Bank) {
-  const data = bankSchema.parse(normaliseBankOptions(bank));
+  const sanitized = sanitizeBankForSave(normaliseBankOptions(bank));
+  if (sanitized.dropped) {
+    const warning = `Skipped ${sanitized.dropped} incomplete AI question${
+      sanitized.dropped === 1 ? '' : 's'
+    } (missing choices). Retry or edit manually if needed.`;
+    const warnings = sanitized.bank.warnings ?? [];
+    if (!warnings.includes(warning))
+      sanitized.bank = { ...sanitized.bank, warnings: [...warnings, warning] };
+  }
+  let data: Bank;
+  try {
+    data = bankSchema.parse(sanitized.bank);
+  } catch (error) {
+    throw new Error(userFacingError(error));
+  }
   await saveAttachment(bank.id, new TextEncoder().encode(JSON.stringify(data)), 'application/json');
   banks.set(bank.id, data);
+  return data;
 }
 export async function addNote(file: File, folderId: string, commit: Commit) {
   if (!file.size) throw new Error('This file is empty. Choose a file with content.');
@@ -191,8 +212,8 @@ async function buildImportedQuizBank(file: File, kind: Bank['kind'] = 'general')
     study: [],
     warnings: parsed.warnings,
   };
-  await saveBank(bank);
-  return { parsed, bank, bankId, attachmentId, questions };
+  const saved = await saveBank(bank);
+  return { parsed, bank: saved, bankId, attachmentId, questions: saved.questions };
 }
 
 export async function addImportedPractice(
@@ -926,8 +947,7 @@ async function processPractice(
     });
     progress('Saved', 100);
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : 'Import interrupted. Resume when online.';
+    const message = userFacingError(error);
     await patch({ status: 'pending', error: message });
     throw error;
   } finally {
@@ -998,7 +1018,7 @@ async function generalBank(
       } catch (error) {
         if (signal?.aborted) throw error;
         warnings.push(
-          `Pages ${group.map((p) => p.number).join(', ')} still need extraction. ${error instanceof Error ? error.message : 'Retry this import.'}`,
+          `Pages ${group.map((p) => p.number).join(', ')} still need extraction. ${userFacingError(error)}`,
         );
         if (error instanceof AggregateAgentError || ++consecutiveFailures >= 2) {
           if (position < useful.length) {
@@ -1029,8 +1049,10 @@ async function generalBank(
         .toLowerCase()
         .replace(/\s+/g, ' ');
       if (seen.has(key)) continue;
+      const repaired = repairChoiceList(q.options, q.correctIndex);
+      if (!repaired) continue;
       seen.add(key);
-      const split = normaliseQuestionOptions(q.options, q.correctIndex);
+      const split = normaliseQuestionOptions(repaired.options, repaired.correctIndex);
       questions.push({
         id: `${bankId}-q${questions.length + 1}`,
         number: questions.length + 1,

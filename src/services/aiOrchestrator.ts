@@ -190,7 +190,7 @@ async function resolveCandidateModels(agent: ConfiguredAgent, visionNeeded: bool
 
 /**
  * Executes an AI task across active (non-retired) user agents strictly in priority order
- * (Gemini 1..9 cascade -> OpenAI -> Anthropic -> xAI -> GitHub Copilot -> OpenRouter -> OpenCode -> others).
+ * (OpenRouter -> Gemini cascade -> OpenAI -> Anthropic -> xAI -> GitHub Copilot -> OpenCode -> others).
  * Retries once on transient errors/timeouts before switching to the next model/agent.
  */
 export async function runWithAgentFallback<T>(options: {

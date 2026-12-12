@@ -42,9 +42,31 @@ export interface AiAgentPreferences {
 interface StoredVault {
   agents: ConfiguredAgent[];
   prefs: AiAgentPreferences;
+  /** Bumped when the built-in provider order changes, so defaults can migrate once. */
+  priorityVersion?: number;
 }
 
 const STORAGE_KEY = 'monty-ai-keys-v1';
+const PRIORITY_VERSION = 2;
+const LEGACY_PROVIDER_PRIORITY: Partial<Record<ProviderId, number>> = {
+  gemini: 10,
+  openai: 20,
+  anthropic: 30,
+  xai: 40,
+  github: 50,
+  openrouter: 60,
+  opencode: 70,
+  deepseek: 80,
+  groq: 90,
+  mistral: 100,
+  together: 110,
+  fireworks: 120,
+  cerebras: 130,
+  perplexity: 140,
+  cohere: 150,
+  inferx: 160,
+  custom: 170,
+};
 const DEFAULT_PREFS: AiAgentPreferences = {
   timeoutSeconds: 45,
   retryOnce: true,
@@ -55,19 +77,31 @@ let memoryCache: StoredVault | null = null;
 const listeners = new Set<(vault: StoredVault) => void>();
 
 function normalizeVault(raw: Partial<StoredVault> | null | undefined): StoredVault {
+  const storedVersion =
+    typeof raw?.priorityVersion === 'number' ? raw.priorityVersion : 1;
   const agents = Array.isArray(raw?.agents)
     ? raw!.agents
         .filter((a): a is ConfiguredAgent => !!a && typeof a.providerId === 'string' && typeof a.apiKey === 'string')
         .map((a) => {
           const spec = getProviderSpec(a.providerId);
           const retired = !!a.retired || a.enabled === false;
+          // An untouched old default (e.g. Gemini 10, OpenRouter 60) follows the new
+          // tier order once; a manually reordered priority is left exactly as saved.
+          const priority =
+            Number.isFinite(a.priority) &&
+            !(
+              storedVersion < PRIORITY_VERSION &&
+              a.priority === LEGACY_PROVIDER_PRIORITY[a.providerId]
+            )
+              ? a.priority
+              : spec.priorityRank * 10;
           return {
             ...a,
             label: a.label?.trim() || spec.name,
             model: a.model?.trim() || spec.defaultModel,
             enabled: !retired,
             retired,
-            priority: Number.isFinite(a.priority) ? a.priority : spec.priorityRank * 10,
+            priority,
             usage: a.usage ?? {
               calls: 0,
               successes: 0,
@@ -98,6 +132,7 @@ function normalizeVault(raw: Partial<StoredVault> | null | undefined): StoredVau
       retryOnce: raw?.prefs?.retryOnce !== false,
       retiredCloudProviders,
     },
+    priorityVersion: PRIORITY_VERSION,
   };
 }
 

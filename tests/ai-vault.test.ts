@@ -91,6 +91,44 @@ describe('AI vault storage', () => {
     expect(store.removed).not.toContain('token');
   });
 
+  it('migrates untouched old priorities to OpenRouter-first, preserving manual reorder', async () => {
+    store.values.set(
+      STORAGE_KEY,
+      JSON.stringify({
+        agents: [
+          { ...agent('g'), priority: 10 },
+          { ...agent('o'), providerId: 'openrouter', label: 'OpenRouter', priority: 60 },
+          { ...agent('a'), providerId: 'anthropic', label: 'Claude', priority: 30 },
+          { ...agent('m'), providerId: 'openai', label: 'Manual', priority: 5 },
+        ],
+        prefs,
+      }),
+    );
+
+    const vault = await loadAiVault();
+    expect(vault.agents.map((item) => item.id)).toEqual(['m', 'o', 'g', 'a']);
+    expect(vault.agents.map((item) => item.priority)).toEqual([5, 10, 20, 40]);
+    expect(vault.priorityVersion).toBe(2);
+  });
+
+  it('does not rewrite priorities after the one-time migration', async () => {
+    store.values.set(
+      STORAGE_KEY,
+      JSON.stringify({
+        priorityVersion: 2,
+        agents: [
+          { ...agent('g'), priority: 10 },
+          { ...agent('o'), providerId: 'openrouter', label: 'OpenRouter', priority: 60 },
+        ],
+        prefs,
+      }),
+    );
+
+    const vault = await loadAiVault();
+    expect(vault.agents.map((item) => item.id)).toEqual(['g', 'o']);
+    expect(vault.agents.map((item) => item.priority)).toEqual([10, 60]);
+  });
+
   it('keeps the previous vault when a save fails', async () => {
     await saveAiVault({ agents: [agent('a')], prefs });
 
