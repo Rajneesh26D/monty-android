@@ -1,5 +1,5 @@
 {
-  "versionCode": 20601,
-  "versionName": "2.6.1",
-  "notes": "English vocabulary flashcards: every Antonyms & Synonyms lecture now has a Learn as flashcard button. The card shows only the word until you double-tap it (or tap Show answer), then reveals the meaning, memory trick, synonyms, antonyms, example and PDF image. Previous/Next move through the lecture, and each new card starts hidden again."
+  "versionCode": 20602,
+  "versionName": "2.6.2",
+  "notes": "More reliable quiz and PDF imports. HTML quiz files are detected automatically, AI extraction keeps all valid questions and skips incomplete choices instead of showing a validation error, OpenRouter is tried first followed by Gemini and every other configured provider, retired Gemini models were removed, and the PDF sheet now has a single Image/Text extract control."
 }
