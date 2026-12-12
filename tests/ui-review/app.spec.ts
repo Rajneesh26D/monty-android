@@ -865,7 +865,7 @@ test('Practice HTML import shows Q&A image toggles, lightbox zoom, and supports 
   await review(page, info, 'quiz-mode-instant-reveal');
 });
 
-test('PDF upload opens Extraction Choice Sheet defaulting to Without AI with Q&A images toggle', async ({
+test('PDF upload opens Extraction Choice Sheet defaulting to Without AI with one Image/Text selector', async ({
   page,
 }, info) => {
   await prepare(page, { surface: 'obsidian', accent: 'blue' });
@@ -881,12 +881,19 @@ test('PDF upload opens Extraction Choice Sheet defaulting to Without AI with Q&A
   const sheet = page.getByRole('dialog', { name: 'PDF Extraction Options' });
   await expect(sheet).toBeVisible();
   await expect(sheet.getByRole('radio', { name: /Without AI/ })).toBeChecked();
+  // The old duplicate Q&A image checkbox must not exist.
   await expect(
     sheet.getByRole('switch', { name: /Extract Question and Answer images too/ }),
-  ).toBeChecked();
+  ).toHaveCount(0);
   await sheet.getByRole('radio', { name: /With AI/ }).click();
-  await expect(sheet.getByRole('button', { name: /Image Extract/ })).toBeVisible();
-  await expect(sheet.getByRole('button', { name: /Normal Text Extract/ })).toBeVisible();
+  const imageExtract = sheet.getByRole('button', { name: /Image Extract/ });
+  const textExtract = sheet.getByRole('button', { name: /Normal Text Extract/ });
+  await expect(imageExtract).toBeVisible();
+  await expect(textExtract).toBeVisible();
+  await expect(imageExtract).toHaveClass(/selected/);
+  await textExtract.click();
+  await expect(textExtract).toHaveClass(/selected/);
+  await expect(imageExtract).not.toHaveClass(/selected/);
   await sheet.getByRole('radio', { name: /Without AI/ }).click();
   await review(page, info, 'pdf-extraction-choice-sheet');
   await sheet.getByRole('button', { name: 'Cancel', exact: true }).click();
